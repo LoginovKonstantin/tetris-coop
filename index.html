@@ -1,0 +1,88 @@
+<!doctype html>
+<html lang="ru">
+  <head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="theme-color" content="#14181e">
+    <meta name="description" content="Кооперативная игра с падающими блоками для двух игроков">
+    <title>Тетрис Дуо</title>
+  </head>
+  <body>
+    <header class="masthead">
+      <div class="brand">
+        <div class="mark" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
+        <h1>Тетрис <span>Дуо</span></h1>
+      </div>
+      <div class="connection" id="connection"><i aria-hidden="true"></i><span>Не в комнате</span></div>
+    </header>
+
+    <main class="layout">
+      <section class="side team" aria-label="Игроки и счёт">
+        <div class="panel">
+          <h2>Игроки</h2>
+          <div class="player p1" id="player-0"><i aria-hidden="true"></i><div><strong>Игрок 1</strong><span>Свободно</span></div></div>
+          <div class="player p2" id="player-1"><i aria-hidden="true"></i><div><strong>Игрок 2</strong><span>Свободно</span></div></div>
+        </div>
+        <div class="panel scores">
+          <div><h2>Общий счёт</h2><output id="score">0</output></div>
+          <div><h2>Линии</h2><output id="lines">0</output></div>
+        </div>
+      </section>
+
+      <section class="arena" aria-label="Игровое поле">
+        <div class="arena-heading"><span>Общее поле</span><span>14 × 22</span></div>
+        <div class="board">
+          <canvas id="board" role="img" aria-label="Общее игровое поле из 14 столбцов и 22 рядов"></canvas>
+          <div class="overlay" id="overlay">
+            <div class="dialog">
+              <h2 id="headline">Игра на двоих</h2>
+              <p id="description">Создай комнату и пригласи друга на общее поле.</p>
+              <button id="primary" class="primary" type="button">Создать комнату</button>
+              <form id="join-form">
+                <label for="join-code">Есть код комнаты?</label>
+                <div class="join">
+                  <input id="join-code" name="room" type="text" maxlength="6" placeholder="КОД" pattern="[A-Za-z2-9]{6}" autocomplete="off" autocapitalize="characters" spellcheck="false" required>
+                  <button type="submit">Войти</button>
+                </div>
+              </form>
+              <div class="notice" id="notice" role="status" hidden></div>
+            </div>
+          </div>
+        </div>
+        <div class="touch" aria-label="Управление касанием">
+          <button data-action="left" aria-label="Влево">←</button>
+          <button data-action="rotate" aria-label="Повернуть">↻</button>
+          <button data-action="right" aria-label="Вправо">→</button>
+          <button data-action="down" aria-label="Опустить">↓</button>
+          <button data-action="drop">Сбросить</button>
+        </div>
+      </section>
+
+      <aside class="side details">
+        <div class="panel next">
+          <h2>Следующие фигуры</h2>
+          <div class="previews">
+            <div class="p1"><canvas id="next-0" width="96" height="64" aria-label="Следующая фигура игрока 1"></canvas><span>Игрок 1</span></div>
+            <div class="p2"><canvas id="next-1" width="96" height="64" aria-label="Следующая фигура игрока 2"></canvas><span>Игрок 2</span></div>
+          </div>
+        </div>
+        <div class="panel controls">
+          <h2>Управление</h2>
+          <dl>
+            <div><dt>Сдвиг</dt><dd><kbd>←</kbd><kbd>→</kbd></dd></div>
+            <div><dt>Поворот</dt><dd><kbd>↑</kbd></dd></div>
+            <div><dt>Опустить</dt><dd><kbd>↓</kbd></dd></div>
+            <div><dt>Сбросить</dt><dd><kbd>Пробел</kbd></dd></div>
+          </dl>
+        </div>
+        <div class="panel invite" id="invite" hidden>
+          <h2>Код комнаты</h2>
+          <output id="room-code"></output>
+          <button id="copy" type="button">Копировать ссылку</button>
+          <button id="leave" class="text-button" type="button">Выйти</button>
+        </div>
+      </aside>
+    </main>
+    <script src="/client/main.ts" type="module"></script>
+  </body>
+</html>
