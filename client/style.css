@@ -79,7 +79,10 @@ h1 .brand-accent { color: var(--mint); }
 .scores { display: grid; gap: 14px; }
 .scores h2 { margin-bottom: 4px; }
 .scores > div + div { padding-top: 14px; border-top: 1px solid var(--line); }
-.scores output { display: block; font-size: 2rem; line-height: 1.1; font-weight: 700; font-variant-numeric: tabular-nums; }
+.scores output, .record output { display: block; font-size: 2rem; line-height: 1.1; font-weight: 700; font-variant-numeric: tabular-nums; }
+
+.record output { color: var(--mint); }
+.record p { margin: 6px 0 0; color: var(--muted); font-size: .875rem; overflow-wrap: anywhere; }
 
 .arena-heading { display: flex; justify-content: space-between; margin-bottom: 12px; color: var(--muted); font-size: .875rem; }
 .board { position: relative; overflow: hidden; border: 1px solid #394553; border-radius: 12px; background: #101318; }
@@ -102,7 +105,7 @@ h1 .brand-accent { color: var(--mint); }
 .join { display: flex; gap: 7px; }
 input { width: 100%; min-width: 0; padding: .55rem .65rem; text-transform: uppercase; color: inherit; background: #11161c; border: 1px solid #424d5d; border-radius: 7px; letter-spacing: .09em; }
 .notice { margin-top: 12px; color: var(--coral); line-height: 1.35; font-size: .875rem; }
-.previews { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; text-align: center; }
+.previews { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(75px, 100%), 1fr)); gap: 8px; text-align: center; }
 .previews canvas { display: block; width: 100%; background: #13181f; border: 1px solid var(--line); border-radius: 7px; margin-bottom: 6px; }
 .previews span { font-size: .8125rem; }
 dl { margin: 0; }

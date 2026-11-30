@@ -34,6 +34,7 @@ export interface Game {
   board: number[][];
   active: (Piece | null)[];
   next: (Shape | null)[];
+  placements: number[];
   tick: number;
   lastPieceId: number;
   score: number;
@@ -118,6 +119,7 @@ export function createGame(
     board: Array.from({ length: HEIGHT }, () => Array<number>(width).fill(0)),
     active: PLAYERS.map(() => null),
     next: PLAYERS.map(() => null),
+    placements: PLAYERS.map(() => 0),
     tick: 0,
     lastPieceId,
     score: 0,
@@ -140,6 +142,7 @@ export function landing(game: Game, player: Player): Piece | null {
 
 function lock(game: Game, player: Player, piece: Piece): void {
   for (const [x, y] of points(piece)) game.board[y][x] = player + 1;
+  game.placements[player]++;
   game.active[player] = null;
 }
 

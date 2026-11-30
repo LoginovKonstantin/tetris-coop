@@ -27,6 +27,12 @@ export type ClientMessage =
   | { type: 'restart' }
   | { type: 'leave' };
 
+export interface TeamRecord {
+  score: number;
+  players: string[];
+  achievedAt: string;
+}
+
 export interface RoomState {
   type: 'state';
   game: Game | null;
@@ -34,6 +40,7 @@ export interface RoomState {
   players: ({ name: string; connected: boolean } | null)[];
   resumeUntil: number | null;
   acknowledged: number[];
+  record?: TeamRecord | null;
 }
 
 export type ServerMessage =

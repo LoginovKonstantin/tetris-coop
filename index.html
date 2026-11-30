@@ -25,7 +25,7 @@
 
     <main class="layout">
       <section class="side team" data-label="playersAndScore" aria-label="Игроки и счёт">
-        <div class="panel">
+        <div class="panel" id="players-panel" hidden>
           <h2 class="roster-heading"><span data-text="players">Игроки</span><span id="player-count">0 / 5</span></h2>
           <div id="players"></div>
           <template id="player-template">
@@ -36,6 +36,13 @@
           <div><h2 data-text="score">Общий счёт</h2><output id="score">0</output></div>
           <div><h2 data-text="lines">Линии</h2><output id="lines">0</output></div>
         </div>
+        <section class="panel record" aria-labelledby="record-heading">
+          <h2 id="record-heading" data-text="record">Рекорд игры</h2>
+          <div aria-live="polite">
+            <output id="record-score">—</output>
+            <p id="record-team">Пока нет рекорда</p>
+          </div>
+        </section>
       </section>
 
       <section class="arena" data-label="field" aria-label="Общее поле">
@@ -72,7 +79,7 @@
       </section>
 
       <aside class="side details">
-        <div class="panel next">
+        <div class="panel next" id="next-panel" hidden>
           <h2 data-text="nextPieces">Следующие фигуры</h2>
           <div class="previews" id="previews"></div>
           <template id="preview-template">
@@ -97,7 +104,7 @@
       </aside>
     </main>
     <footer class="site-footer">
-      <span>© 2026 <strong>Konstantin Loginov</strong></span>
+      <span>© <span id="copyright-year"></span> <strong>Konstantin Loginov</strong></span>
       <nav data-label="authorLinks" aria-label="Ссылки автора">
         <a href="https://github.com/LoginovKonstantin" target="_blank" rel="noopener noreferrer">GitHub</a>
         <a href="https://t.me/LoginovKonstantin" target="_blank" rel="noopener noreferrer">Telegram</a>

@@ -1,8 +1,8 @@
 import './style.css';
-import { HEIGHT, INITIAL_PLAYER_SLOTS, landing, MAX_PLAYERS, MIN_PLAYERS, PLAYERS, points, SHAPES, WIDTH } from '../shared/game.js';
+import { HEIGHT, landing, MAX_PLAYERS, MIN_PLAYERS, PLAYERS, points, SHAPES, WIDTH } from '../shared/game.js';
 import type { Action, Game, Player, Shape } from '../shared/game.js';
 import { MAX_NAME_LENGTH, MAX_PENDING_INPUTS } from '../shared/protocol.js';
-import type { ClientMessage, PlayerInput, RoomState, ServerMessage } from '../shared/protocol.js';
+import type { ClientMessage, PlayerInput, RoomState, ServerMessage, TeamRecord } from '../shared/protocol.js';
 import { translate } from './i18n.js';
 import type { Language, MessageKey } from './i18n.js';
 import { aim, predict, sample } from './motion.js';
@@ -44,6 +44,11 @@ function buildSlots(templateId: string, containerId: string): HTMLElement[] {
 
 const roster = buildSlots('player-template', 'players');
 const previews = buildSlots('preview-template', 'previews');
+const playersPanel = element('players-panel');
+const nextPanel = element('next-panel');
+const recordScore = element('record-score');
+const recordTeam = element('record-team');
+const copyrightYear = element('copyright-year');
 const keyActions: Record<string, Action> = {
   ArrowLeft: 'left', ArrowRight: 'right', ArrowUp: 'rotate', ArrowDown: 'down', Space: 'drop'
 };
@@ -52,6 +57,8 @@ type Request = Extract<ClientMessage, { type: 'create' | 'join' }>;
 let socket: WebSocket | null = null;
 let room: { code: string; player: Player; token: string } | null = null;
 let state: RoomState | null = null;
+let record: TeamRecord | null = null;
+let recordVersion = 0;
 let pending = false;
 let error: { key: MessageKey } | { text: string } | null = null;
 let retry: number | undefined;
@@ -103,6 +110,7 @@ function refreshView(snap = false, instantDrop = false): void {
 }
 
 function receiveState(message: RoomState): void {
+  receiveRecord(message.record);
   const previous = state;
   state = message;
   const game = message.game;
@@ -123,6 +131,7 @@ function receiveState(message: RoomState): void {
   refreshView(phaseChanged);
   if (phaseChanged || previous?.resumeUntil !== message.resumeUntil
     || previous?.game?.score !== message.game?.score || previous?.game?.lines !== message.game?.lines
+    || PLAYERS.some(player => Boolean(previous?.game?.next[player]) !== Boolean(message.game?.next[player]))
     || message.players.some((player, id) => player?.name !== previous?.players[id]?.name
       || player?.connected !== previous?.players[id]?.connected)) {
     show();
@@ -247,6 +256,39 @@ function t(key: MessageKey, values?: Record<string, string | number>): string {
   return translate(language, key, values);
 }
 
+function showRecord(): void {
+  recordScore.textContent = record ? record.score.toLocaleString(language) : '—';
+  recordTeam.textContent = record ? record.players.join(', ') : t('emptyRecord');
+}
+
+function receiveRecord(value: TeamRecord | null | undefined): void {
+  if (!value || value.score < (record?.score ?? 0)) return;
+  if (record?.score === value.score && record.achievedAt === value.achievedAt
+    && record.players.length === value.players.length
+    && record.players.every((name, index) => name === value.players[index])) return;
+  record = value;
+  recordVersion++;
+  showRecord();
+}
+
+async function refreshRecord(): Promise<void> {
+  const previous = recordVersion;
+  try {
+    const response = await fetch('/api/record', { cache: 'no-store' });
+    if (!response.ok) return;
+    const result = await response.json() as { record: TeamRecord | null };
+    if (previous === recordVersion || (result.record?.score ?? 0) > (record?.score ?? 0)) {
+      receiveRecord(result.record);
+    }
+  } catch {
+    // The next refresh will try again when the server is reachable.
+  }
+}
+
+function updateCopyrightYear(): void {
+  copyrightYear.textContent = String(new Date().getFullYear());
+}
+
 function applyLanguage(): void {
   document.documentElement.lang = language;
   document.title = t('brand') + ' ' + t('brandAccent');
@@ -264,6 +306,7 @@ function applyLanguage(): void {
   for (const button of languageButtons) {
     button.setAttribute('aria-pressed', String(button.dataset.language === language));
   }
+  showRecord();
   show();
 }
 
@@ -286,16 +329,18 @@ function show(): void {
   for (const player of PLAYERS) {
     const member = state?.players[player];
     const yours = room?.player === player;
-    const name = member?.name ?? t('playerNumber', { number: player + 1 });
-    roster[player].hidden = !member && player >= INITIAL_PLAYER_SLOTS;
-    roster[player].querySelector('strong')!.textContent = name;
+    roster[player].hidden = !member;
+    previews[player].hidden = !member?.connected || !state?.game?.next[player];
+    if (!member) continue;
+    roster[player].querySelector('strong')!.textContent = member.name;
     roster[player].querySelector('span')!.textContent = t(yours
       ? 'yourPiece'
-      : member ? (member.connected ? 'connected' : 'disconnected') : 'empty');
-    previews[player].hidden = roster[player].hidden;
-    previews[player].querySelector('span')!.textContent = name;
-    previews[player].querySelector('canvas')!.setAttribute('aria-label', t('nextFor', { name }));
+      : member.connected ? 'connected' : 'disconnected');
+    previews[player].querySelector('span')!.textContent = member.name;
+    previews[player].querySelector('canvas')!.setAttribute('aria-label', t('nextFor', { name: member.name }));
   }
+  playersPanel.hidden = roster.every(slot => slot.hidden);
+  nextPanel.hidden = previews.every(slot => slot.hidden);
 
   if (active) return;
   let title = t('lobbyTitle');
@@ -616,3 +661,9 @@ if (invitedCode && /^[A-Z2-9]{6}$/.test(invitedCode)) {
   if (token) connect({ type: 'join', code: invitedCode, token });
 }
 applyLanguage();
+updateCopyrightYear();
+window.setInterval(updateCopyrightYear, 60_000);
+void refreshRecord();
+window.setInterval(() => {
+  if (!document.hidden) void refreshRecord();
+}, 30_000);

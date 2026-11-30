@@ -27,9 +27,10 @@ async function connect(url, context) {
   };
 }
 
-async function startServer(context) {
-  const server = spawn(process.execPath, ['dist/node/server/index.js'], {
-    env: { ...process.env, HOST: '127.0.0.1', PORT: '0' },
+async function startServer(context, deterministic = false) {
+  const flags = deterministic ? ['--import=data:text/javascript,Math.random%20%3D%20()%20%3D%3E%200'] : [];
+  const server = spawn(process.execPath, [...flags, 'dist/node/server/index.js'], {
+    env: { ...process.env, HOST: '127.0.0.1', PORT: '0', RECORDS_SHEET_URL: '', RECORDS_SHEET_TOKEN: '' },
     stdio: ['ignore', 'pipe', 'inherit']
   });
   context.after(() => server.kill());
@@ -212,4 +213,49 @@ test('сервер подтверждает заблокированный и у
   assert.equal(next.game.active[0].x, 3);
   assert.notEqual(next.game.active[0].id, pieceId);
   assert.deepEqual(await guest.wait(message => message.acknowledged?.[0] === sequence), next);
+});
+
+test('рекорд виден вне комнаты и учитывает ушедшего участника, который закреплял фигуры', { timeout: 8000 }, async context => {
+  const url = await startServer(context, true);
+  const recordUrl = new URL('/api/record', url.replace('ws:', 'http:'));
+  const host = await connect(url, context);
+  const guest = await connect(url, context);
+  assert.deepEqual(await fetch(recordUrl).then(response => response.json()), { record: null });
+
+  host.send({ type: 'create', name: 'Ася' });
+  const { code } = await host.wait(message => message.type === 'joined');
+  guest.send({ type: 'join', code, name: 'Лев' });
+  let current = await host.wait(message => message.players?.[1]?.connected);
+  const sequence = [0, 0];
+
+  async function input(client, player, action) {
+    const pieceId = current.game.active[player].id;
+    client.send({ type: 'input', action, sequence: ++sequence[player], pieceId });
+    current = await client.wait(message => message.acknowledged?.[player] === sequence[player]);
+  }
+
+  // Fill columns 0–7 with horizontal beams placed by the host.
+  for (const direction of ['left', 'right']) {
+    await input(host, 0, direction);
+    await input(host, 0, direction);
+    await input(host, 0, 'drop');
+  }
+  host.send({ type: 'leave' });
+  current = await guest.wait(message => message.game?.tick >= current.game.tick && message.players?.[0] === null);
+
+  // Cover columns 8–11 with a horizontal beam, then 12 and 13 with upright beams.
+  await input(guest, 1, 'left');
+  await input(guest, 1, 'drop');
+  for (const column of [12, 13]) {
+    await input(guest, 1, 'rotate');
+    while (current.game.active[1].x < column) await input(guest, 1, 'right');
+    await input(guest, 1, 'drop');
+  }
+
+  assert.equal(current.game.score, 100);
+  assert.deepEqual(current.record.players, ['Ася', 'Лев']);
+  assert.equal(current.record.score, 100);
+  const publicResult = await fetch(recordUrl);
+  assert.equal(publicResult.headers.get('cache-control'), 'no-store');
+  assert.deepEqual(await publicResult.json(), { record: current.record });
 });

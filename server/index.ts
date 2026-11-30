@@ -5,6 +5,7 @@ import { createServer } from 'node:http';
 import { extname, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { WebSocket, WebSocketServer } from 'ws';
+import { Records, sheetsStore } from './records.js';
 import { ACTIONS, addPlayer, advance, createGame, MIN_PLAYERS, PLAYERS, removePlayer, TICKS_PER_SECOND } from '../shared/game.js';
 import { MAX_NAME_LENGTH, MAX_PENDING_INPUTS, roomErrorMessages } from '../shared/protocol.js';
 import type { Action, Game, Player } from '../shared/game.js';
@@ -24,6 +25,7 @@ interface Room {
   code: string;
   phase: Phase;
   game: Game | null;
+  contributors: Map<string, string>;
   seats: (Seat | null)[];
   resumeUntil: number | null;
 }
@@ -47,6 +49,12 @@ const server = createServer(async (request, response) => {
 
   try {
     const pathname = decodeURIComponent(new URL(request.url ?? '/', 'http://localhost').pathname);
+    if (pathname === '/api/record') {
+      await records.refresh();
+      response.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
+      response.end(request.method === 'HEAD' ? undefined : JSON.stringify({ record: records.current }));
+      return;
+    }
     const file = resolve(webRoot, '.' + (pathname === '/' ? '/index.html' : pathname));
     if (!file.startsWith(resolve(webRoot) + sep)) {
       response.writeHead(404).end();
@@ -81,6 +89,13 @@ function send(socket: WebSocket | null | undefined, message: ServerMessage): voi
   socket.send(JSON.stringify(message));
 }
 
+const records = new Records(
+  sheetsStore(process.env.RECORDS_SHEET_URL, process.env.RECORDS_SHEET_TOKEN),
+  () => queueMicrotask(() => {
+    for (const room of rooms.values()) broadcast(room);
+  })
+);
+
 function broadcast(room: Room): void {
   const message: ServerMessage = {
     type: 'state',
@@ -88,7 +103,8 @@ function broadcast(room: Room): void {
     phase: room.phase,
     players: room.seats.map(seat => seat && { name: seat.name, connected: Boolean(seat.socket) }),
     resumeUntil: room.resumeUntil,
-    acknowledged: room.seats.map(seat => seat?.acknowledged ?? 0)
+    acknowledged: room.seats.map(seat => seat?.acknowledged ?? 0),
+    record: records.current
   };
   for (const seat of room.seats) send(seat?.socket, message);
 }
@@ -119,6 +135,7 @@ function start(room: Room): void {
   room.game = createGame(Math.random, connectedPlayers(room), previous?.board[0].length, previous?.lastPieceId);
   room.phase = 'playing';
   room.resumeUntil = null;
+  room.contributors.clear();
   for (const seat of room.seats) if (seat) discardInputs(seat);
 }
 
@@ -127,7 +144,10 @@ function createRoom(): Room {
   do {
     code = Array.from({ length: 6 }, () => alphabet[randomInt(alphabet.length)]).join('');
   } while (rooms.has(code));
-  const room: Room = { code, phase: 'waiting', game: null, seats: PLAYERS.map(() => null), resumeUntil: null };
+  const room: Room = {
+    code, phase: 'waiting', game: null, contributors: new Map(),
+    seats: PLAYERS.map(() => null), resumeUntil: null
+  };
   rooms.set(code, room);
   return room;
 }
@@ -151,6 +171,7 @@ function expireSeats(room: Room, now: number): boolean {
 }
 
 sockets.on('connection', socket => {
+  void records.refresh();
   let membership: { room: Room; player: Player } | null = null;
   const fail = (code: RoomErrorCode) => send(socket, { type: 'error', code, message: roomErrorMessages[code] });
 
@@ -282,12 +303,27 @@ setInterval(() => {
         changed = true;
         return input.pieceId === game.active[player]?.id ? input.action : undefined;
       });
-      changed = advance(game, inputs) || changed;
+      const previousScore = game.score;
+      const previousPlacements = [...game.placements];
+      if (advance(game, inputs)) {
+        changed = true;
+        for (const player of PLAYERS) {
+          const seat = room.seats[player];
+          if (seat && game.placements[player] > previousPlacements[player]) {
+            room.contributors.set(seat.token, seat.name);
+          }
+        }
+        if (game.score > previousScore) records.offer(game.score, [...room.contributors.values()]);
+      }
       if (game.over) room.phase = 'ended';
     }
     if (changed) broadcast(room);
   }
 }, 1000 / TICKS_PER_SECOND).unref();
+
+setInterval(() => {
+  if (records.hasPending) void records.refresh();
+}, 5000).unref();
 
 setInterval(() => {
   for (const socket of sockets.clients) {
