@@ -5,6 +5,15 @@ export type Phase = 'waiting' | 'playing' | 'paused' | 'ended';
 export const MAX_NAME_LENGTH = 24;
 export const MAX_PENDING_INPUTS = 6;
 
+export const roomErrorMessages = {
+  invalidName: 'Введи имя длиной до 24 символов.',
+  roomNotFound: 'Комната не найдена. Проверь код приглашения.',
+  roomExpired: 'Срок действия комнаты истёк.',
+  roomFull: 'Все места в комнате заняты.'
+} as const;
+
+export type RoomErrorCode = keyof typeof roomErrorMessages;
+
 export interface PlayerInput {
   action: Action;
   sequence: number;
@@ -29,5 +38,5 @@ export interface RoomState {
 
 export type ServerMessage =
   | { type: 'joined'; code: string; player: Player; token: string }
-  | { type: 'error'; message: string }
+  | { type: 'error'; message: string; code?: RoomErrorCode }
   | RoomState;

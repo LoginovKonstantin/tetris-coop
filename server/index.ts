@@ -6,9 +6,9 @@ import { extname, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { WebSocket, WebSocketServer } from 'ws';
 import { ACTIONS, addPlayer, advance, createGame, MIN_PLAYERS, PLAYERS, removePlayer, TICKS_PER_SECOND } from '../shared/game.js';
-import { MAX_NAME_LENGTH, MAX_PENDING_INPUTS } from '../shared/protocol.js';
+import { MAX_NAME_LENGTH, MAX_PENDING_INPUTS, roomErrorMessages } from '../shared/protocol.js';
 import type { Action, Game, Player } from '../shared/game.js';
-import type { Phase, PlayerInput, ServerMessage } from '../shared/protocol.js';
+import type { Phase, PlayerInput, RoomErrorCode, ServerMessage } from '../shared/protocol.js';
 
 interface Seat {
   name: string;
@@ -35,7 +35,8 @@ const webRoot = fileURLToPath(new URL('../../web/', import.meta.url));
 const contentTypes: Record<string, string> = {
   '.html': 'text/html; charset=utf-8',
   '.css': 'text/css; charset=utf-8',
-  '.js': 'text/javascript; charset=utf-8'
+  '.js': 'text/javascript; charset=utf-8',
+  '.png': 'image/png'
 };
 
 const server = createServer(async (request, response) => {
@@ -151,7 +152,7 @@ function expireSeats(room: Room, now: number): boolean {
 
 sockets.on('connection', socket => {
   let membership: { room: Room; player: Player } | null = null;
-  const fail = (message: string) => send(socket, { type: 'error', message });
+  const fail = (code: RoomErrorCode) => send(socket, { type: 'error', code, message: roomErrorMessages[code] });
 
   socket.on('message', (raw, binary) => {
     if (binary) return;
@@ -169,19 +170,19 @@ sockets.on('connection', socket => {
       const code = typeof message.code === 'string' ? message.code.trim().toUpperCase() : '';
       const name = typeof message.name === 'string' ? message.name.trim() : '';
       const validName = name.length > 0 && name.length <= MAX_NAME_LENGTH && !/[\p{Cc}\p{Cf}]/u.test(name);
-      if (message.type === 'create' && !validName) return fail('Введи имя длиной до 24 символов.');
+      if (message.type === 'create' && !validName) return fail('invalidName');
       const room = message.type === 'create' ? createRoom() : rooms.get(code);
-      if (!room) return fail('Комната не найдена. Проверь код приглашения.');
+      if (!room) return fail('roomNotFound');
       const expired = expireSeats(room, Date.now());
       if (expired) broadcast(room);
       if (message.type === 'join' && !room.seats.some(Boolean)) {
         rooms.delete(room.code);
-        return fail('Срок действия комнаты истёк.');
+        return fail('roomExpired');
       }
       const reserved = PLAYERS.find(player => room.seats[player]?.token === message.token && room.seats[player]);
-      if (reserved === undefined && !validName) return fail('Введи имя длиной до 24 символов.');
+      if (reserved === undefined && !validName) return fail('invalidName');
       const player = reserved ?? PLAYERS.find(slot => room.seats[slot] === null);
-      if (player === undefined) return fail('Все места в комнате заняты.');
+      if (player === undefined) return fail('roomFull');
 
       const previous = room.seats[player];
       const token = previous?.token ?? randomBytes(24).toString('base64url');

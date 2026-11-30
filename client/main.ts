@@ -3,6 +3,8 @@ import { HEIGHT, INITIAL_PLAYER_SLOTS, landing, MAX_PLAYERS, MIN_PLAYERS, PLAYER
 import type { Action, Game, Player, Shape } from '../shared/game.js';
 import { MAX_NAME_LENGTH, MAX_PENDING_INPUTS } from '../shared/protocol.js';
 import type { ClientMessage, PlayerInput, RoomState, ServerMessage } from '../shared/protocol.js';
+import { translate } from './i18n.js';
+import type { Language, MessageKey } from './i18n.js';
 import { aim, predict, sample } from './motion.js';
 import type { Motion } from './motion.js';
 
@@ -22,6 +24,9 @@ const notice = element('notice');
 const invite = element('invite');
 const connection = element('connection');
 const copy = element<HTMLButtonElement>('copy');
+const languageButtons = document.querySelectorAll<HTMLButtonElement>('[data-language]');
+const languageStorageKey = 'tetris-coop:language';
+let language: Language = localStorage.getItem(languageStorageKey) === 'en' ? 'en' : 'ru';
 const colors = ['#83edc7', '#ff9d88', '#8ebeff', '#ffda75', '#d4a9ff'];
 const settled = ['#37534f', '#604a4b', '#384e68', '#5d5037', '#544468'];
 const invitedCode = new URLSearchParams(location.search).get('room')?.trim().toUpperCase();
@@ -48,7 +53,7 @@ let socket: WebSocket | null = null;
 let room: { code: string; player: Player; token: string } | null = null;
 let state: RoomState | null = null;
 let pending = false;
-let error = '';
+let error: { key: MessageKey } | { text: string } | null = null;
 let retry: number | undefined;
 let reconnectUntil = 0;
 let copiedTimer: number | undefined;
@@ -167,7 +172,7 @@ function send(message: ClientMessage): void {
 function connect(request: Request, reconnecting = false): void {
   if (!reconnecting) {
     pending = true;
-    error = '';
+    error = null;
   }
   const current = new WebSocket((location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + '/play');
   socket = current;
@@ -190,12 +195,12 @@ function connect(request: Request, reconnecting = false): void {
       inFlight = [];
       lineFlashes = [];
       reconnectUntil = 0;
-      error = '';
+      error = null;
     } else if (message.type === 'state') {
       receiveState(message);
       return;
     } else {
-      error = message.message;
+      error = message.code ? { key: message.code } : { text: message.message };
       if (request.type === 'join') sessionStorage.removeItem('duo:' + request.code);
       if (reconnecting) {
         room = null;
@@ -229,8 +234,8 @@ function connect(request: Request, reconnecting = false): void {
 
     if (room) sessionStorage.removeItem('duo:' + room.code);
     error = event.code === 4001
-      ? 'Игрок подключился в другой вкладке.'
-      : 'Связь с сервером потеряна. Попробуй войти снова.';
+      ? { key: 'otherTab' }
+      : { key: 'connectionError' };
     room = null;
     state = null;
     refreshView(true);
@@ -238,14 +243,40 @@ function connect(request: Request, reconnecting = false): void {
   });
 }
 
+function t(key: MessageKey, values?: Record<string, string | number>): string {
+  return translate(language, key, values);
+}
+
+function applyLanguage(): void {
+  document.documentElement.lang = language;
+  document.title = t('brand') + ' ' + t('brandAccent');
+  document.querySelector('meta[name="description"]')!.setAttribute('content', t('metaDescription'));
+  for (const node of document.querySelectorAll<HTMLElement>('[data-text]')) {
+    node.textContent = t(node.dataset.text as MessageKey);
+  }
+  for (const node of document.querySelectorAll<HTMLElement>('[data-label]')) {
+    node.setAttribute('aria-label', t(node.dataset.label as MessageKey));
+  }
+  input.placeholder = t(input.dataset.placeholder as MessageKey);
+  input.setCustomValidity('');
+  nameInput.setCustomValidity('');
+  canvas.setAttribute('aria-label', t('fieldLabel', { columns: view?.board[0].length ?? WIDTH, rows: HEIGHT }));
+  for (const button of languageButtons) {
+    button.setAttribute('aria-pressed', String(button.dataset.language === language));
+  }
+  show();
+}
+
 function show(): void {
   const online = Boolean(room && socket?.readyState === WebSocket.OPEN);
   const phase = room ? state?.phase : undefined;
   const active = online && phase === 'playing';
   connection.dataset.online = String(online);
-  connection.querySelector('span')!.textContent = online ? 'На связи' : room || pending ? 'Подключение…' : 'Не в комнате';
+  connection.querySelector('span')!.textContent = t(online ? 'connected' : room || pending ? 'connecting' : 'outsideRoom');
   overlay.hidden = active;
   invite.hidden = !room;
+  const copyLabel = t(copiedTimer === undefined ? 'copy' : 'copied');
+  copy.textContent = copyLabel;
   element('room-code').textContent = room?.code ?? '';
   element('score').textContent = String(state?.game?.score ?? 0);
   element('lines').textContent = String(state?.game?.lines ?? 0);
@@ -255,46 +286,47 @@ function show(): void {
   for (const player of PLAYERS) {
     const member = state?.players[player];
     const yours = room?.player === player;
-    const name = member?.name ?? 'Игрок ' + (player + 1);
+    const name = member?.name ?? t('playerNumber', { number: player + 1 });
     roster[player].hidden = !member && player >= INITIAL_PLAYER_SLOTS;
     roster[player].querySelector('strong')!.textContent = name;
-    roster[player].querySelector('span')!.textContent = yours
-      ? 'Твоя фигура'
-      : member ? (member.connected ? 'На связи' : 'Нет связи') : 'Свободно';
+    roster[player].querySelector('span')!.textContent = t(yours
+      ? 'yourPiece'
+      : member ? (member.connected ? 'connected' : 'disconnected') : 'empty');
     previews[player].hidden = roster[player].hidden;
     previews[player].querySelector('span')!.textContent = name;
-    previews[player].querySelector('canvas')!.setAttribute('aria-label', 'Следующая фигура: ' + name);
+    previews[player].querySelector('canvas')!.setAttribute('aria-label', t('nextFor', { name }));
   }
 
   if (active) return;
-  let title = 'Игра для 1–5 игроков';
-  let description = 'Введи имя, чтобы начать игру или войти по коду.';
-  let label = 'Создать комнату';
+  let title = t('lobbyTitle');
+  let description = t('lobbyDescription');
+  let label = t('create');
   let disabled = pending;
 
   if (room && !online) {
-    title = 'Связь прервалась';
-    description = 'Пробуем вернуться в комнату…';
+    title = t('connectionLost');
+    description = t('reconnecting');
     label = '';
   } else if (room && (!phase || phase === 'waiting')) {
-    title = 'Загрузка поля';
-    description = 'Готовим партию…';
+    title = t('loadingField');
+    description = t('preparingGame');
     label = '';
   } else if (phase === 'paused') {
-    title = 'Пауза';
-    description = 'Ждём возвращения игроков. Осталось ' + Math.max(0, Math.ceil(((state?.resumeUntil ?? Date.now()) - Date.now()) / 1000)) + ' сек.';
-    label = 'Копировать ссылку';
+    title = t('paused');
+    const seconds = Math.max(0, Math.ceil(((state?.resumeUntil ?? Date.now()) - Date.now()) / 1000));
+    description = t('pauseDescription', { seconds });
+    label = copyLabel;
   } else if (phase === 'ended') {
-    title = 'Партия завершена';
-    description = state?.game?.over ? 'Блоки перекрыли место для новой фигуры.' : 'Все игроки покинули партию.';
-    label = connected >= MIN_PLAYERS ? 'Сыграть ещё' : 'Копировать ссылку';
+    title = t('ended');
+    description = state?.game?.over ? t('endBlocked') : t('endEmpty');
+    label = connected >= MIN_PLAYERS ? t('replay') : copyLabel;
   } else if (pending) {
-    title = 'Подключение';
-    description = 'Соединяемся с сервером…';
+    title = t('connectingTitle');
+    description = t('connectingDescription');
     disabled = true;
   } else if (invitedCode === input.value) {
-    title = 'Вход в комнату';
-    description = 'Введи имя и нажми «Войти».';
+    title = t('joinTitle');
+    description = t('joinDescription');
     if (!error) label = '';
   }
 
@@ -308,7 +340,7 @@ function show(): void {
   nameInput.disabled = pending;
   input.disabled = pending;
   form.querySelector('button')!.disabled = pending;
-  notice.textContent = error;
+  notice.textContent = error ? ('key' in error ? t(error.key) : error.text) : '';
   notice.hidden = !error;
 }
 
@@ -331,17 +363,16 @@ async function copyInvite(): Promise<void> {
       field.remove();
     }
     if (!copied) {
-      window.prompt('Ссылка для напарника', link);
+      window.prompt(t('inviteLink'), link);
       return;
     }
   }
-  copy.textContent = 'Ссылка скопирована';
-  if (!overlay.hidden && primary.textContent === 'Копировать ссылку') primary.textContent = 'Ссылка скопирована';
   window.clearTimeout(copiedTimer);
   copiedTimer = window.setTimeout(() => {
-    copy.textContent = 'Копировать ссылку';
+    copiedTimer = undefined;
     show();
   }, 1700);
+  show();
 }
 
 function cell(context: CanvasRenderingContext2D, x: number, y: number, size: number, color: string, outline = false): void {
@@ -425,7 +456,7 @@ function draw(time: number): void {
     layout.dataset.wide = String(columns > WIDTH);
     layout.style.setProperty('--columns', String(columns));
     element('board-size').textContent = columns + ' × ' + HEIGHT;
-    canvas.setAttribute('aria-label', 'Общее игровое поле, столбцов: ' + columns + ', рядов: ' + HEIGHT);
+    canvas.setAttribute('aria-label', t('fieldLabel', { columns, rows: HEIGHT }));
   }
   const width = Math.round(canvas.clientWidth * window.devicePixelRatio);
   if (!width) return;
@@ -486,11 +517,22 @@ function command(action: Action): void {
 
 function readName(): string | null {
   const name = nameInput.value.trim();
-  nameInput.setCustomValidity(name && name.length <= MAX_NAME_LENGTH ? '' : 'Введи имя длиной до 24 символов.');
+  nameInput.setCustomValidity(name && name.length <= MAX_NAME_LENGTH ? '' : t('invalidName'));
   return nameInput.reportValidity() ? name : null;
 }
 
+for (const button of languageButtons) {
+  button.addEventListener('click', () => {
+    language = button.dataset.language === 'en' ? 'en' : 'ru';
+    localStorage.setItem(languageStorageKey, language);
+    applyLanguage();
+  });
+}
+
 nameInput.addEventListener('input', () => nameInput.setCustomValidity(''));
+nameInput.addEventListener('invalid', () => nameInput.setCustomValidity(t('invalidName')));
+input.addEventListener('input', () => input.setCustomValidity(''));
+input.addEventListener('invalid', () => input.setCustomValidity(t('invalidCode')));
 primary.addEventListener('click', () => {
   if (!room) {
     const name = readName();
@@ -505,6 +547,8 @@ copy.addEventListener('click', () => void copyInvite());
 element('leave').addEventListener('click', () => {
   if (room) sessionStorage.removeItem('duo:' + room.code);
   window.clearTimeout(retry);
+  window.clearTimeout(copiedTimer);
+  copiedTimer = undefined;
   reconnectUntil = 0;
   send({ type: 'leave' });
   const previous = socket;
@@ -571,4 +615,4 @@ if (invitedCode && /^[A-Z2-9]{6}$/.test(invitedCode)) {
   const token = sessionStorage.getItem('duo:' + invitedCode);
   if (token) connect({ type: 'join', code: invitedCode, token });
 }
-show();
+applyLanguage();

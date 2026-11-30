@@ -38,7 +38,13 @@ async function startServer(context) {
   const address = line.replace('Local: ', '');
   const response = await fetch(address);
   assert.equal(response.status, 200);
-  assert.match(await response.text(), /Тетрис Дуо/);
+  const html = await response.text();
+  assert.match(html, /<title>Тетрис Кооп<\/title>/);
+  assert.match(html, /<link rel="icon" href="\/favicon.png"/);
+  const favicon = await fetch(new URL('/favicon.png', address));
+  assert.equal(favicon.status, 200);
+  assert.equal(favicon.headers.get('content-type'), 'image/png');
+  assert.deepEqual([...new Uint8Array(await favicon.arrayBuffer()).subarray(0, 8)], [137, 80, 78, 71, 13, 10, 26, 10]);
 
   return address.replace('http:', 'ws:') + '/play';
 }
@@ -130,7 +136,9 @@ test('игроки могут войти в текущую партию, пол�
 
   const guest = await connect(url, context);
   guest.send({ type: 'join', code });
-  assert.match((await guest.wait(message => message.type === 'error')).message, /имя/);
+  const invalidJoin = await guest.wait(message => message.type === 'error');
+  assert.equal(invalidJoin.code, 'invalidName');
+  assert.match(invalidJoin.message, /имя/);
   guest.send({ type: 'join', code, name: 'Лев' });
   const before = await host.wait(message => message.players?.[1]?.connected);
   assert.deepEqual(before.game.board, solo.game.board);

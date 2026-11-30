@@ -4,35 +4,42 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <meta name="theme-color" content="#14181e">
-    <meta name="description" content="Кооперативная игра с падающими блоками для 1–5 игроков">
-    <title>Тетрис Дуо</title>
+    <meta name="description" content="Тетрис Кооп — браузерная игра с падающими блоками для 1–5 игроков.">
+    <link rel="icon" href="/favicon.png" type="image/png" sizes="48x48">
+    <title>Тетрис Кооп</title>
   </head>
   <body>
     <header class="masthead">
       <div class="brand">
         <div class="mark" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
-        <h1>Тетрис <span>Дуо</span></h1>
+        <h1><span data-text="brand">Тетрис</span> <span class="brand-accent" data-text="brandAccent">Кооп</span></h1>
       </div>
-      <div class="connection" id="connection"><i aria-hidden="true"></i><span>Не в комнате</span></div>
+      <div class="header-tools">
+        <div class="connection" id="connection"><i aria-hidden="true"></i><span>Не в комнате</span></div>
+        <div class="language-picker" role="group" data-label="language" aria-label="Язык">
+          <button type="button" data-language="ru" lang="ru" aria-pressed="true" aria-label="Русский">RU</button>
+          <button type="button" data-language="en" lang="en" aria-pressed="false" aria-label="English">EN</button>
+        </div>
+      </div>
     </header>
 
     <main class="layout">
-      <section class="side team" aria-label="Игроки и счёт">
+      <section class="side team" data-label="playersAndScore" aria-label="Игроки и счёт">
         <div class="panel">
-          <h2 class="roster-heading">Игроки <span id="player-count">0 / 5</span></h2>
+          <h2 class="roster-heading"><span data-text="players">Игроки</span><span id="player-count">0 / 5</span></h2>
           <div id="players"></div>
           <template id="player-template">
             <div class="player"><i aria-hidden="true"></i><div><strong></strong><span></span></div></div>
           </template>
         </div>
         <div class="panel scores">
-          <div><h2>Общий счёт</h2><output id="score">0</output></div>
-          <div><h2>Линии</h2><output id="lines">0</output></div>
+          <div><h2 data-text="score">Общий счёт</h2><output id="score">0</output></div>
+          <div><h2 data-text="lines">Линии</h2><output id="lines">0</output></div>
         </div>
       </section>
 
-      <section class="arena" aria-label="Игровое поле">
-        <div class="arena-heading"><span>Общее поле</span><span id="board-size">14 × 22</span></div>
+      <section class="arena" data-label="field" aria-label="Общее поле">
+        <div class="arena-heading"><span data-text="field">Общее поле</span><span id="board-size">14 × 22</span></div>
         <div class="board">
           <canvas id="board" role="img" aria-label="Общее игровое поле из 14 столбцов и 22 рядов"></canvas>
           <div class="overlay" id="overlay">
@@ -40,58 +47,58 @@
               <h2 id="headline">Игра для 1–5 игроков</h2>
               <p id="description">Введи имя, чтобы начать игру или войти по коду.</p>
               <div class="name-field" id="name-field">
-                <label for="player-name">Твоё имя</label>
+                <label for="player-name" data-text="name">Твоё имя</label>
                 <input id="player-name" name="name" form="join-form" type="text" maxlength="24" autocomplete="nickname" required>
               </div>
               <button id="primary" class="primary" type="button">Создать комнату</button>
               <form id="join-form">
-                <label for="join-code">Есть код комнаты?</label>
+                <label for="join-code" data-text="roomQuestion">Есть код комнаты?</label>
                 <div class="join">
-                  <input id="join-code" name="room" type="text" maxlength="6" placeholder="КОД" pattern="[A-Za-z2-9]{6}" autocomplete="off" autocapitalize="characters" spellcheck="false" required>
-                  <button type="submit">Войти</button>
+                  <input id="join-code" name="room" type="text" maxlength="6" data-placeholder="code" placeholder="КОД" pattern="[A-Za-z2-9]{6}" autocomplete="off" autocapitalize="characters" spellcheck="false" required>
+                  <button type="submit" data-text="join">Войти</button>
                 </div>
               </form>
               <div class="notice" id="notice" role="status" hidden></div>
             </div>
           </div>
         </div>
-        <div class="touch" aria-label="Управление касанием">
-          <button data-action="left" aria-label="Влево">←</button>
-          <button data-action="rotate" aria-label="Повернуть">↻</button>
-          <button data-action="right" aria-label="Вправо">→</button>
-          <button data-action="down" aria-label="Опустить">↓</button>
-          <button data-action="drop">Сбросить</button>
+        <div class="touch" data-label="touchControls" aria-label="Управление касанием">
+          <button data-action="left" data-label="left" aria-label="Влево">←</button>
+          <button data-action="rotate" data-label="rotate" aria-label="Повернуть">↻</button>
+          <button data-action="right" data-label="right" aria-label="Вправо">→</button>
+          <button data-action="down" data-label="down" aria-label="Опустить">↓</button>
+          <button data-action="drop" data-text="drop">Сбросить</button>
         </div>
       </section>
 
       <aside class="side details">
         <div class="panel next">
-          <h2>Следующие фигуры</h2>
+          <h2 data-text="nextPieces">Следующие фигуры</h2>
           <div class="previews" id="previews"></div>
           <template id="preview-template">
             <div><canvas width="96" height="64" role="img"></canvas><span></span></div>
           </template>
         </div>
         <div class="panel controls">
-          <h2>Управление</h2>
+          <h2 data-text="controls">Управление</h2>
           <dl>
-            <div><dt>Сдвиг</dt><dd><kbd>←</kbd><kbd>→</kbd></dd></div>
-            <div><dt>Поворот</dt><dd><kbd>↑</kbd></dd></div>
-            <div><dt>Опустить</dt><dd><kbd>↓</kbd></dd></div>
-            <div><dt>Сбросить</dt><dd><kbd>Пробел</kbd></dd></div>
+            <div><dt data-text="move">Сдвиг</dt><dd><kbd>←</kbd><kbd>→</kbd></dd></div>
+            <div><dt data-text="rotation">Поворот</dt><dd><kbd>↑</kbd></dd></div>
+            <div><dt data-text="down">Опустить</dt><dd><kbd>↓</kbd></dd></div>
+            <div><dt data-text="drop">Сбросить</dt><dd><kbd data-text="space">Пробел</kbd></dd></div>
           </dl>
         </div>
         <div class="panel invite" id="invite" hidden>
-          <h2>Код комнаты</h2>
+          <h2 data-text="roomCode">Код комнаты</h2>
           <output id="room-code"></output>
           <button id="copy" type="button">Копировать ссылку</button>
-          <button id="leave" class="text-button" type="button">Выйти</button>
+          <button id="leave" class="text-button" type="button" data-text="leave">Выйти</button>
         </div>
       </aside>
     </main>
     <footer class="site-footer">
       <span>© 2026 <strong>Konstantin Loginov</strong></span>
-      <nav aria-label="Ссылки автора">
+      <nav data-label="authorLinks" aria-label="Ссылки автора">
         <a href="https://github.com/LoginovKonstantin" target="_blank" rel="noopener noreferrer">GitHub</a>
         <a href="https://t.me/LoginovKonstantin" target="_blank" rel="noopener noreferrer">Telegram</a>
       </nav>

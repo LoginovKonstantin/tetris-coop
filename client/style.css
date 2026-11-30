@@ -48,10 +48,14 @@ button:disabled { opacity: .55; cursor: default; }
 .mark i { width: 8px; height: 8px; border-radius: 1px; background: var(--mint); }
 .mark i:last-child { grid-column: 2; background: var(--coral); }
 h1 { margin: 0; font-size: 1.55rem; letter-spacing: -.055em; }
-h1 span { color: var(--mint); }
+h1 .brand-accent { color: var(--mint); }
 .connection { color: var(--muted); display: flex; align-items: center; gap: 8px; font-size: .875rem; }
 .connection i { width: 7px; height: 7px; border-radius: 50%; background: #8995a5; }
 .connection[data-online="true"] i { background: var(--mint); box-shadow: 0 0 12px #83edc75c; }
+.header-tools { display: flex; align-items: center; gap: 16px; }
+.language-picker { display: flex; gap: 4px; }
+.language-picker button { min-height: 34px; padding: .3rem .5rem; }
+.language-picker button[aria-pressed="true"] { color: var(--mint); border-color: var(--mint); }
 
 .layout {
   width: min(calc(100% - 64px), 950px);
@@ -140,6 +144,7 @@ kbd { background: #13181f; border: 1px solid #434e60; border-radius: 4px; paddin
   .panel { padding: 12px; }
 }
 @media (max-width: 570px) {
+  .header-tools { flex-direction: column; align-items: flex-end; gap: 6px; }
   .layout { grid-template-columns: repeat(2, minmax(0, 1fr)); max-width: 390px; gap: 12px; }
   .arena { grid-column: 1 / -1; grid-row: 1; }
   .team { grid-column: 1; grid-row: 2; margin-top: 0; }
