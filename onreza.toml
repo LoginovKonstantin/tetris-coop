@@ -7,4 +7,4 @@ output_directory = "dist"
 [deploy]
 compute = "process"
 runtime = "node"
-entry = "dist/node/server/index.js"
+entry = "node/server/index.js"
