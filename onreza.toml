@@ -8,3 +8,4 @@ output_directory = "dist"
 compute = "process"
 runtime = "node"
 entry = "node/server/index.js"
+args = []
