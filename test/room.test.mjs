@@ -43,19 +43,22 @@ async function startServer(context) {
   return address.replace('http:', 'ws:') + '/play';
 }
 
-test('два сокета играют в одной комнате и продолжают после переподключения', { timeout: 8000 }, async context => {
+test('два сокета играют вместе, а после отключения одного партия продолжается', { timeout: 8000 }, async context => {
   const url = await startServer(context);
   const first = await connect(url, context);
   const second = await connect(url, context);
   first.send({ type: 'create', name: 'Саша' });
-  const { code, player: host } = await first.wait(message => message.type === 'joined');
+  const { code, player: host, token: hostToken } = await first.wait(message => message.type === 'joined');
   assert.equal(host, 0);
-  await first.wait(message => message.phase === 'waiting');
+  const solo = await first.wait(message => message.phase === 'playing');
+  assert.ok(solo.game.active[0]);
+  assert.equal(solo.game.active[1], null);
+  assert.equal(solo.game.board[0].length, 14);
 
   second.send({ type: 'join', code, name: 'Маша' });
   const { player: guest, token } = await second.wait(message => message.type === 'joined');
   assert.equal(guest, 1);
-  const start = await first.wait(message => message.phase === 'playing');
+  const start = await first.wait(message => message.players?.[1]?.connected);
   assert.deepEqual(await second.wait(message => message.phase === 'playing'), start);
 
   assert.equal(start.game.board[0].length, 14);
@@ -69,30 +72,49 @@ test('два сокета играют в одной комнате и прод�
   const closed = once(second.socket, 'close');
   second.socket.close();
   await closed;
-  const paused = await first.wait(message => message.phase === 'paused');
-  assert.deepEqual(paused.players.slice(0, 2).map(player => player.connected), [true, false]);
+  const soloAgain = await first.wait(message => message.players?.[1]?.connected === false);
+  assert.equal(soloAgain.phase, 'playing');
+  assert.equal(soloAgain.game.active[1], null);
+  first.send({ type: 'input', action: 'left' });
+  await first.wait(message => message.game?.tick > soloAgain.game.tick && message.game.active[0]?.x === 3);
 
   const resumed = await connect(url, context);
   resumed.send({ type: 'join', code, token });
   assert.equal((await resumed.wait(message => message.type === 'joined')).player, 1);
   const resumedState = await resumed.wait(message => message.phase === 'playing');
-  assert.deepEqual(resumedState.game, paused.game);
-  assert.deepEqual(await first.wait(message => message.phase === 'playing'), resumedState);
+  assert.equal(resumedState.game.board[0].length, 14);
+  assert.equal(resumedState.players[1].name, 'Маша');
+  assert.deepEqual(await first.wait(message => message.game?.tick === resumedState.game.tick && message.players?.[1]?.connected), resumedState);
   resumed.send({ type: 'input', action: 'drop' });
   const landed = await first.wait(message => message.game?.board.some(row => row.includes(2)));
   assert.deepEqual(await resumed.wait(message => message.game?.tick === landed.game.tick), landed);
 
   resumed.send({ type: 'leave' });
-  await first.wait(message => message.phase === 'ended');
-  const third = await connect(url, context);
-  third.send({ type: 'join', code, name: 'Ким' });
-  assert.equal((await third.wait(message => message.type === 'joined')).player, 1);
-  await third.wait(message => message.phase === 'ended');
+  const continuing = await first.wait(message => message.game?.tick >= landed.game.tick && message.players?.[1] === null);
+  assert.equal(continuing.phase, 'playing');
+
+  let current = continuing;
+  for (let sequence = 1; sequence <= 24 && current.phase === 'playing'; sequence++) {
+    first.send({ type: 'input', action: 'drop', sequence, pieceId: current.game.active[0].id });
+    current = await first.wait(message => message.acknowledged?.[0] === sequence);
+  }
+  assert.equal(current.phase, 'ended');
+  const lastPieceId = current.game.lastPieceId;
   first.send({ type: 'restart' });
-  const restarted = await first.wait(message => message.phase === 'playing');
-  assert.equal(restarted.game.tick, 0);
-  assert.ok(restarted.game.active[0].id > landed.game.lastPieceId);
-  assert.deepEqual(await third.wait(message => message.phase === 'playing'), restarted);
+  const restarted = await first.wait(message => message.phase === 'playing' && message.game.tick === 0);
+  assert.ok(restarted.game.active[0].id > lastPieceId);
+  assert.equal(restarted.game.active[1], null);
+  assert.equal(restarted.game.board[0].length, 14);
+
+  const disconnected = once(first.socket, 'close');
+  first.socket.close();
+  await disconnected;
+  await new Promise(resolve => setTimeout(resolve, 850));
+  const returnedHost = await connect(url, context);
+  returnedHost.send({ type: 'join', code, token: hostToken });
+  const restored = await returnedHost.wait(message => message.phase === 'playing');
+  assert.deepEqual(restored.game.active[0], restarted.game.active[0]);
+  assert.deepEqual(restored.game.board, restarted.game.board);
 });
 
 test('игроки могут войти в текущую партию, поле расширяется и сохраняет ширину', { timeout: 8000 }, async context => {
@@ -102,13 +124,19 @@ test('игроки могут войти в текущую партию, пол�
   assert.match((await host.wait(message => message.type === 'error')).message, /имя/);
   host.send({ type: 'create', name: '  Ася  ' });
   const { code } = await host.wait(message => message.type === 'joined');
+  await host.wait(message => message.phase === 'playing');
+  host.send({ type: 'input', action: 'drop' });
+  const solo = await host.wait(message => message.game?.board.some(row => row.includes(1)));
+
   const guest = await connect(url, context);
   guest.send({ type: 'join', code });
   assert.match((await guest.wait(message => message.type === 'error')).message, /имя/);
   guest.send({ type: 'join', code, name: 'Лев' });
-  await host.wait(message => message.phase === 'playing');
-  host.send({ type: 'input', action: 'drop' });
-  const before = await host.wait(message => message.game?.board.some(row => row.includes(1)));
+  const before = await host.wait(message => message.players?.[1]?.connected);
+  assert.deepEqual(before.game.board, solo.game.board);
+  assert.equal(before.game.active[0].id, solo.game.active[0].id);
+  assert.equal(before.game.score, solo.game.score);
+  assert.equal(before.game.board[0].length, 14);
 
   const others = [];
   for (const [index, name] of ['Ким', 'Мира', 'Ли'].entries()) {

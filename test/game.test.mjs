@@ -38,10 +38,12 @@ test('очистка ряда откладывается до безопасно
   game.active[0] = { id: 1, kind: 'Beam', x: 4, y: 19, rotation: 0 };
   assert.equal(advance(game, [undefined, undefined]), false);
   assert.equal(game.lines, 0);
+  assert.deepEqual(game.clearedRows, []);
 
   advance(game, ['right', undefined]);
   assert.equal(game.lines, 1);
   assert.equal(game.score, 100);
+  assert.deepEqual(game.clearedRows, [20]);
   assert.equal(game.board[19][3], 2);
 });
 
@@ -53,8 +55,10 @@ test('линии очищаются на всю расширенную шири�
   advance(game, []);
   assert.equal(game.lines, 0);
   game.board[HEIGHT - 1].fill(2, 14);
+  game.board[HEIGHT - 2].fill(1);
   advance(game, []);
-  assert.equal(game.lines, 1);
+  assert.equal(game.lines, 2);
+  assert.deepEqual(game.clearedRows, [HEIGHT - 2, HEIGHT - 1]);
   assert.ok(game.board.every(row => row.length === 21));
   assert.equal(game.active[2], null);
 });

@@ -1,7 +1,8 @@
 const COLUMNS_PER_SLOT = 7;
-export const MIN_PLAYERS = 2;
+export const MIN_PLAYERS = 1;
+export const INITIAL_PLAYER_SLOTS = 2;
 export const MAX_PLAYERS = 5;
-export const WIDTH = MIN_PLAYERS * COLUMNS_PER_SLOT;
+export const WIDTH = INITIAL_PLAYER_SLOTS * COLUMNS_PER_SLOT;
 export const HEIGHT = 22;
 export const TICKS_PER_SECOND = 30;
 export const ACTIONS = ['left', 'right', 'rotate', 'down', 'drop'] as const;
@@ -37,6 +38,7 @@ export interface Game {
   lastPieceId: number;
   score: number;
   lines: number;
+  clearedRows: number[];
   over: boolean;
 }
 
@@ -120,6 +122,7 @@ export function createGame(
     lastPieceId,
     score: 0,
     lines: 0,
+    clearedRows: [],
     over: false
   };
   for (const player of players) addPlayer(game, player, random);
@@ -178,8 +181,13 @@ function act(game: Game, player: Player, action: Action): boolean {
 }
 
 function clearRows(game: Game): boolean {
-  const remaining = game.board.filter(row => row.some(cell => cell === 0));
-  const count = HEIGHT - remaining.length;
+  const cleared: number[] = [];
+  const remaining = game.board.filter((row, y) => {
+    if (row.includes(0)) return true;
+    cleared.push(y);
+    return false;
+  });
+  const count = cleared.length;
   if (count === 0) return false;
   const compacted = [
     ...Array.from({ length: count }, () => Array<number>(game.board[0].length).fill(0)),
@@ -187,6 +195,7 @@ function clearRows(game: Game): boolean {
   ];
   if (game.active.some(piece => piece && hitsBoard(compacted, points(piece)))) return false;
   game.board = compacted;
+  game.clearedRows = cleared;
   game.lines += count;
   game.score += 100 * count * count;
   return true;

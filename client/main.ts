@@ -1,5 +1,5 @@
 import './style.css';
-import { HEIGHT, landing, MAX_PLAYERS, MIN_PLAYERS, PLAYERS, points, SHAPES, WIDTH } from '../shared/game.js';
+import { HEIGHT, INITIAL_PLAYER_SLOTS, landing, MAX_PLAYERS, MIN_PLAYERS, PLAYERS, points, SHAPES, WIDTH } from '../shared/game.js';
 import type { Action, Game, Player, Shape } from '../shared/game.js';
 import { MAX_NAME_LENGTH, MAX_PENDING_INPUTS } from '../shared/protocol.js';
 import type { ClientMessage, PlayerInput, RoomState, ServerMessage } from '../shared/protocol.js';
@@ -61,6 +61,9 @@ interface HeldControl {
 
 const held = new Map<string, HeldControl>();
 const previewShapes: (Shape | null | undefined)[] = [];
+const lineFlashDuration = 260;
+const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
+let lineFlashes: { rows: number[]; startedAt: number }[] = [];
 let inFlight: PlayerInput[] = [];
 let sequence = 0;
 let view: Game | null = null;
@@ -96,6 +99,12 @@ function refreshView(snap = false, instantDrop = false): void {
 function receiveState(message: RoomState): void {
   const previous = state;
   state = message;
+  const game = message.game;
+  if (!game || !previous?.game || game.tick < previous.game.tick) {
+    lineFlashes = [];
+  } else if (game.lines > previous.game.lines && game.clearedRows?.length) {
+    lineFlashes.push({ rows: game.clearedRows, startedAt: performance.now() });
+  }
   const own = room?.player;
   if (message.phase === 'playing' && own !== undefined) {
     const confirmed = message.acknowledged?.[own] ?? sequence;
@@ -130,7 +139,8 @@ function renderFrame(time: number): void {
     draw(time);
     dirty = false;
   }
-  animating = motion.some(piece => piece && time < piece.end);
+  lineFlashes = lineFlashes.filter(flash => time < flash.startedAt + lineFlashDuration);
+  animating = lineFlashes.length > 0 || motion.some(piece => piece && time < piece.end);
   if (animating || held.size) requestFrame();
 }
 
@@ -177,6 +187,7 @@ function connect(request: Request, reconnecting = false): void {
       pending = false;
       sequence = 0;
       inFlight = [];
+      lineFlashes = [];
       reconnectUntil = 0;
       error = '';
     } else if (message.type === 'state') {
@@ -244,7 +255,7 @@ function show(): void {
     const member = state?.players[player];
     const yours = room?.player === player;
     const name = member?.name ?? 'Игрок ' + (player + 1);
-    roster[player].hidden = !member && player >= MIN_PLAYERS;
+    roster[player].hidden = !member && player >= INITIAL_PLAYER_SLOTS;
     roster[player].querySelector('strong')!.textContent = name;
     roster[player].querySelector('span')!.textContent = yours
       ? 'Твоя фигура'
@@ -255,8 +266,8 @@ function show(): void {
   }
 
   if (active) return;
-  let title = 'Игра для 2–5 игроков';
-  let description = 'Введи имя, чтобы создать комнату или войти по коду.';
+  let title = 'Игра для 1–5 игроков';
+  let description = 'Введи имя, чтобы начать игру или войти по коду.';
   let label = 'Создать комнату';
   let disabled = pending;
 
@@ -265,16 +276,16 @@ function show(): void {
     description = 'Пробуем вернуться в комнату…';
     label = '';
   } else if (room && (!phase || phase === 'waiting')) {
-    title = 'Ждём напарника';
-    description = 'Отправь ссылку. Партия начнётся, когда в комнате будет двое.';
-    label = 'Копировать ссылку';
+    title = 'Загрузка поля';
+    description = 'Готовим партию…';
+    label = '';
   } else if (phase === 'paused') {
     title = 'Пауза';
-    description = 'Ждём ещё одного игрока. Осталось ' + Math.max(0, Math.ceil(((state?.resumeUntil ?? Date.now()) - Date.now()) / 1000)) + ' сек.';
+    description = 'Ждём возвращения игроков. Осталось ' + Math.max(0, Math.ceil(((state?.resumeUntil ?? Date.now()) - Date.now()) / 1000)) + ' сек.';
     label = 'Копировать ссылку';
   } else if (phase === 'ended') {
     title = 'Партия завершена';
-    description = state?.game?.over ? 'Блоки перекрыли место для новой фигуры.' : 'В партии осталось меньше двух игроков.';
+    description = state?.game?.over ? 'Блоки перекрыли место для новой фигуры.' : 'Все игроки покинули партию.';
     label = connected >= MIN_PLAYERS ? 'Сыграть ещё' : 'Копировать ссылку';
   } else if (pending) {
     title = 'Подключение';
@@ -362,6 +373,32 @@ function drawPreview(player: Player, shape: Shape | null | undefined): void {
   for (const [x, y] of cells) cell(context, left + x * size, top + y * size, size, colors[player]);
 }
 
+function drawLineFlashes(time: number, width: number, rowHeight: number): void {
+  for (const flash of lineFlashes) {
+    const progress = Math.max(0, (time - flash.startedAt) / lineFlashDuration);
+    if (progress >= 1) continue;
+    const fade = (1 - progress) ** 2;
+    let sweep: CanvasGradient | undefined;
+    if (!reducedMotion.matches) {
+      const center = progress * width;
+      sweep = board.createLinearGradient(center - width * .24, 0, center + width * .24, 0);
+      sweep.addColorStop(0, 'rgba(216, 255, 237, 0)');
+      sweep.addColorStop(.5, `rgba(216, 255, 237, ${.62 * fade})`);
+      sweep.addColorStop(1, 'rgba(216, 255, 237, 0)');
+    }
+
+    for (const row of flash.rows) {
+      const y = row * rowHeight;
+      board.fillStyle = `rgba(131, 237, 199, ${.42 * fade})`;
+      board.fillRect(0, y, width, rowHeight);
+      if (sweep) {
+        board.fillStyle = sweep;
+        board.fillRect(0, y + rowHeight * .32, width, rowHeight * .36);
+      }
+    }
+  }
+}
+
 function draw(time: number): void {
   const game = view;
   const columns = game?.board[0].length ?? WIDTH;
@@ -400,6 +437,7 @@ function draw(time: number): void {
       if (value) cell(board, x * size, y * positionY, size, settled[value - 1]);
     }
   }
+  drawLineFlashes(time, width, positionY);
   const own = room?.player;
   const ghost = own === undefined ? null : landing(game, own);
   if (ghost && own !== undefined && state?.phase === 'playing') {
@@ -459,6 +497,7 @@ element('leave').addEventListener('click', () => {
   pending = false;
   inFlight = [];
   held.clear();
+  lineFlashes = [];
   const url = new URL(location.href);
   url.searchParams.delete('room');
   input.value = '';
