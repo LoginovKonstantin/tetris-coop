@@ -1,4 +1,5 @@
-import { writeFile } from 'node:fs/promises';
+import { mkdtemp, rename, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
 import { build } from 'esbuild';
 
 await build({
@@ -21,3 +22,7 @@ await build({
 
 // This metadata travels with the artifact even if the repository root is absent.
 await writeFile('dist/package.json', '{"type":"module"}\n');
+
+// Keep build dependencies outside the artifact's module resolution paths.
+const stagingDirectory = await mkdtemp('.onreza-build-');
+await rename('node_modules', join(stagingDirectory, 'node_modules'));

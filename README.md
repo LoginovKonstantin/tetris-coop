@@ -32,7 +32,7 @@ npm run dev
 | Root Directory | Корень репозитория |
 | Node.js | 24 |
 | Install Command | `npm ci --include=dev` |
-| Build Command | `npm run build:onreza && mv node_modules "$(mktemp -d .onreza-build-XXXXXX)/node_modules"` |
+| Build Command | `npm run build:onreza` |
 | Output Directory | `dist` |
 | Environment Variables | `HOST=0.0.0.0` |
 
