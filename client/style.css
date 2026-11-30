@@ -77,7 +77,7 @@ h1 span { color: var(--mint); }
 
 .arena-heading { display: flex; justify-content: space-between; margin-bottom: 12px; color: var(--muted); font-size: .875rem; }
 .board { position: relative; overflow: hidden; border: 1px solid #394553; border-radius: 12px; background: #101318; }
-#board { display: block; width: 100%; aspect-ratio: 14 / 22; }
+#board { display: block; width: 100%; aspect-ratio: var(--columns, 14) / 22; }
 .overlay { position: absolute; inset: 0; display: grid; place-items: center; padding: 14px; background: #10131892; }
 .dialog {
   width: min(100%, 305px);
@@ -125,4 +125,28 @@ kbd { background: #13181f; border: 1px solid #434e60; border-radius: 4px; paddin
   .arena { grid-column: 1 / -1; grid-row: 1; }
   .team { grid-column: 1; grid-row: 2; margin-top: 0; }
   .details { grid-column: 2; grid-row: 2; }
+}
+
+.roster-heading { display: flex; justify-content: space-between; gap: 8px; }
+.player > div, .previews > div { min-width: 0; }
+.player strong, .previews span { overflow-wrap: anywhere; }
+.p3 { color: #8ebeff; }
+.p4 { color: #ffda75; }
+.p5 { color: #d4a9ff; }
+.name-field { margin-bottom: 12px; }
+.name-field label { display: block; font-size: .875rem; color: var(--muted); margin-bottom: 8px; }
+#player-name { text-transform: none; letter-spacing: normal; }
+
+@media (min-width: 821px) {
+  .layout[data-wide="true"] {
+    width: min(calc(100% - 48px), 1380px);
+    grid-template-columns: minmax(145px, 190px) minmax(0, 900px) minmax(155px, 200px);
+    gap: 16px;
+  }
+}
+@media (max-width: 820px) {
+  .layout[data-wide="true"] { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .layout[data-wide="true"] .arena { grid-column: 1 / -1; grid-row: 1; }
+  .layout[data-wide="true"] .team { grid-column: 1; grid-row: 2; margin-top: 0; }
+  .layout[data-wide="true"] .details { grid-column: 2; grid-row: 2; }
 }

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { advance, createGame, HEIGHT } from '../dist/node/shared/game.js';
+import { addPlayer, advance, createGame, HEIGHT, removePlayer } from '../dist/node/shared/game.js';
 
 test('конфликт за клетку разрешается в порядке игрового шага', () => {
   for (const tick of [0, 1]) {
@@ -42,4 +42,18 @@ test('очистка ряда откладывается до безопасно
   assert.equal(game.lines, 1);
   assert.equal(game.score, 100);
   assert.equal(game.board[19][3], 2);
+});
+
+test('линии очищаются на всю расширенную ширину, даже когда дополнительный слот пуст', () => {
+  const game = createGame(() => 0);
+  addPlayer(game, 2, () => 0);
+  removePlayer(game, 2);
+  game.board[HEIGHT - 1].fill(1, 0, 14);
+  advance(game, []);
+  assert.equal(game.lines, 0);
+  game.board[HEIGHT - 1].fill(2, 14);
+  advance(game, []);
+  assert.equal(game.lines, 1);
+  assert.ok(game.board.every(row => row.length === 21));
+  assert.equal(game.active[2], null);
 });

@@ -2,9 +2,11 @@ import type { Action, Game, Player } from './game.js';
 
 export type Phase = 'waiting' | 'playing' | 'paused' | 'ended';
 
+export const MAX_NAME_LENGTH = 24;
+
 export type ClientMessage =
-  | { type: 'create' }
-  | { type: 'join'; code: string; token?: string }
+  | { type: 'create'; name: string }
+  | { type: 'join'; code: string; token?: string; name?: string }
   | { type: 'input'; action: Action }
   | { type: 'restart' }
   | { type: 'leave' };
@@ -13,7 +15,7 @@ export interface RoomState {
   type: 'state';
   game: Game | null;
   phase: Phase;
-  connected: [boolean, boolean];
+  players: ({ name: string; connected: boolean } | null)[];
   resumeUntil: number | null;
 }
 

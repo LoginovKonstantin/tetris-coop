@@ -27,7 +27,7 @@ async function connect(url, context) {
   };
 }
 
-test('два сокета играют в одной комнате и продолжают после переподключения', { timeout: 8000 }, async context => {
+async function startServer(context) {
   const server = spawn(process.execPath, ['dist/node/server/index.js'], {
     env: { ...process.env, HOST: '127.0.0.1', PORT: '0' },
     stdio: ['ignore', 'pipe', 'inherit']
@@ -40,23 +40,26 @@ test('два сокета играют в одной комнате и прод�
   assert.equal(response.status, 200);
   assert.match(await response.text(), /Тетрис Дуо/);
 
-  const url = address.replace('http:', 'ws:') + '/play';
+  return address.replace('http:', 'ws:') + '/play';
+}
+
+test('два сокета играют в одной комнате и продолжают после переподключения', { timeout: 8000 }, async context => {
+  const url = await startServer(context);
   const first = await connect(url, context);
   const second = await connect(url, context);
-  first.send({ type: 'create' });
+  first.send({ type: 'create', name: 'Саша' });
   const { code, player: host } = await first.wait(message => message.type === 'joined');
   assert.equal(host, 0);
   await first.wait(message => message.phase === 'waiting');
 
-  second.send({ type: 'join', code });
+  second.send({ type: 'join', code, name: 'Маша' });
   const { player: guest, token } = await second.wait(message => message.type === 'joined');
   assert.equal(guest, 1);
   const start = await first.wait(message => message.phase === 'playing');
   assert.deepEqual(await second.wait(message => message.phase === 'playing'), start);
 
-  const third = await connect(url, context);
-  third.send({ type: 'join', code });
-  assert.match((await third.wait(message => message.type === 'error')).message, /заняты/);
+  assert.equal(start.game.board[0].length, 14);
+  assert.deepEqual(start.players.slice(0, 2).map(player => player.name), ['Саша', 'Маша']);
 
   first.send({ type: 'input', action: 'right' });
   second.send({ type: 'input', action: 'left' });
@@ -67,7 +70,7 @@ test('два сокета играют в одной комнате и прод�
   second.socket.close();
   await closed;
   const paused = await first.wait(message => message.phase === 'paused');
-  assert.deepEqual(paused.connected, [true, false]);
+  assert.deepEqual(paused.players.slice(0, 2).map(player => player.connected), [true, false]);
 
   const resumed = await connect(url, context);
   resumed.send({ type: 'join', code, token });
@@ -81,11 +84,70 @@ test('два сокета играют в одной комнате и прод�
 
   resumed.send({ type: 'leave' });
   await first.wait(message => message.phase === 'ended');
-  third.send({ type: 'join', code });
+  const third = await connect(url, context);
+  third.send({ type: 'join', code, name: 'Ким' });
   assert.equal((await third.wait(message => message.type === 'joined')).player, 1);
   await third.wait(message => message.phase === 'ended');
   first.send({ type: 'restart' });
   const restarted = await first.wait(message => message.phase === 'playing');
   assert.equal(restarted.game.tick, 0);
   assert.deepEqual(await third.wait(message => message.phase === 'playing'), restarted);
+});
+
+test('игроки могут войти в текущую партию, поле расширяется и сохраняет ширину', { timeout: 8000 }, async context => {
+  const url = await startServer(context);
+  const host = await connect(url, context);
+  host.send({ type: 'create', name: '   ' });
+  assert.match((await host.wait(message => message.type === 'error')).message, /имя/);
+  host.send({ type: 'create', name: '  Ася  ' });
+  const { code } = await host.wait(message => message.type === 'joined');
+  const guest = await connect(url, context);
+  guest.send({ type: 'join', code });
+  assert.match((await guest.wait(message => message.type === 'error')).message, /имя/);
+  guest.send({ type: 'join', code, name: 'Лев' });
+  await host.wait(message => message.phase === 'playing');
+  host.send({ type: 'input', action: 'drop' });
+  const before = await host.wait(message => message.game?.board.some(row => row.includes(1)));
+
+  const others = [];
+  for (const [index, name] of ['Ким', 'Мира', 'Ли'].entries()) {
+    const client = await connect(url, context);
+    client.send({ type: 'join', code, name });
+    const { player, token } = await client.wait(message => message.type === 'joined');
+    assert.equal(player, index + 2);
+    const joined = await host.wait(message => message.players?.[player]?.name === name);
+    const width = 21 + index * 7;
+    assert.equal(joined.phase, 'playing');
+    assert.ok(joined.game.board.every(row => row.length === width));
+    assert.deepEqual(joined.game.board.map(row => row.slice(0, 14)), before.game.board);
+    assert.equal(joined.game.active[player].x, 3 + player * 7);
+    assert.deepEqual(await client.wait(message => message.game?.board[0].length === width), joined);
+    others.push({ client, player, token });
+  }
+
+  const extra = await connect(url, context);
+  extra.send({ type: 'join', code, name: 'Ира' });
+  assert.match((await extra.wait(message => message.type === 'error')).message, /заняты/);
+
+  const { client, player, token } = others[2];
+  client.socket.close();
+  const offline = await host.wait(message => message.players?.[player]?.connected === false);
+  assert.equal(offline.phase, 'playing');
+  assert.equal(offline.game.board[0].length, 35);
+  assert.equal(offline.game.active[player], null);
+  const returning = await connect(url, context);
+  returning.send({ type: 'join', code, token });
+  assert.equal((await returning.wait(message => message.type === 'joined')).player, player);
+  const back = await returning.wait(message => message.players?.[player]?.connected);
+  assert.equal(back.players[player].name, 'Ли');
+  assert.equal(back.game.board[0].length, 35);
+  assert.ok(back.game.active[player]);
+
+  returning.send({ type: 'leave' });
+  await host.wait(message => message.players?.[player] === null && message.game?.board[0].length === 35);
+  extra.send({ type: 'join', code, name: 'Ира' });
+  assert.equal((await extra.wait(message => message.type === 'joined')).player, player);
+  const replacement = await extra.wait(message => message.players?.[player]?.name === 'Ира');
+  assert.equal(replacement.phase, 'playing');
+  assert.equal(replacement.game.board[0].length, 35);
 });

@@ -5,11 +5,13 @@ import { createServer } from 'node:http';
 import { extname, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { WebSocket, WebSocketServer } from 'ws';
-import { ACTIONS, advance, createGame, PLAYERS, TICKS_PER_SECOND } from '../shared/game.js';
+import { ACTIONS, addPlayer, advance, createGame, MIN_PLAYERS, PLAYERS, removePlayer, TICKS_PER_SECOND } from '../shared/game.js';
+import { MAX_NAME_LENGTH } from '../shared/protocol.js';
 import type { Action, Game, Player } from '../shared/game.js';
 import type { Phase, ServerMessage } from '../shared/protocol.js';
 
 interface Seat {
+  name: string;
   token: string;
   socket: WebSocket | null;
   expires: number;
@@ -20,7 +22,7 @@ interface Room {
   code: string;
   phase: Phase;
   game: Game | null;
-  seats: [Seat | null, Seat | null];
+  seats: (Seat | null)[];
   resumeUntil: number | null;
 }
 
@@ -81,14 +83,30 @@ function broadcast(room: Room): void {
     type: 'state',
     game: room.game,
     phase: room.phase,
-    connected: [Boolean(room.seats[0]?.socket), Boolean(room.seats[1]?.socket)],
+    players: room.seats.map(seat => seat && { name: seat.name, connected: Boolean(seat.socket) }),
     resumeUntil: room.resumeUntil
   };
   for (const seat of room.seats) send(seat?.socket, message);
 }
 
+function connectedPlayers(room: Room): Player[] {
+  return PLAYERS.filter(player => room.seats[player]?.socket);
+}
+
+function syncGamePlayers(room: Room): void {
+  if (room.phase !== 'playing' || !room.game) return;
+  for (const player of PLAYERS) {
+    if (!room.seats[player]?.socket) removePlayer(room.game, player);
+  }
+  for (const player of connectedPlayers(room)) {
+    if (room.game.over) break;
+    addPlayer(room.game, player);
+  }
+  if (room.game.over) room.phase = 'ended';
+}
+
 function start(room: Room): void {
-  room.game = createGame();
+  room.game = createGame(Math.random, connectedPlayers(room), room.game?.board[0].length);
   room.phase = 'playing';
   room.resumeUntil = null;
   for (const seat of room.seats) if (seat) seat.inputs.length = 0;
@@ -99,7 +117,7 @@ function createRoom(): Room {
   do {
     code = Array.from({ length: 6 }, () => alphabet[randomInt(alphabet.length)]).join('');
   } while (rooms.has(code));
-  const room: Room = { code, phase: 'waiting', game: null, seats: [null, null], resumeUntil: null };
+  const room: Room = { code, phase: 'waiting', game: null, seats: PLAYERS.map(() => null), resumeUntil: null };
   rooms.set(code, room);
   return room;
 }
@@ -110,6 +128,7 @@ function expireSeats(room: Room, now: number): boolean {
     const seat = room.seats[player];
     if (seat && !seat.socket && seat.expires <= now) {
       room.seats[player] = null;
+      if (room.game) removePlayer(room.game, player);
       changed = true;
     }
   }
@@ -139,6 +158,9 @@ sockets.on('connection', socket => {
     if (message.type === 'create' || message.type === 'join') {
       if (membership) return;
       const code = typeof message.code === 'string' ? message.code.trim().toUpperCase() : '';
+      const name = typeof message.name === 'string' ? message.name.trim() : '';
+      const validName = name.length > 0 && name.length <= MAX_NAME_LENGTH && !/[\p{Cc}\p{Cf}]/u.test(name);
+      if (message.type === 'create' && !validName) return fail('Введи имя длиной до 24 символов.');
       const room = message.type === 'create' ? createRoom() : rooms.get(code);
       if (!room) return fail('Комната не найдена. Проверь код приглашения.');
       const expired = expireSeats(room, Date.now());
@@ -148,16 +170,17 @@ sockets.on('connection', socket => {
         return fail('Срок действия комнаты истёк.');
       }
       const reserved = PLAYERS.find(player => room.seats[player]?.token === message.token && room.seats[player]);
+      if (reserved === undefined && !validName) return fail('Введи имя длиной до 24 символов.');
       const player = reserved ?? PLAYERS.find(slot => room.seats[slot] === null);
-      if (player === undefined) return fail('Оба места в комнате заняты.');
+      if (player === undefined) return fail('Все места в комнате заняты.');
 
-      const previous = room.seats[player]?.socket;
-      const token = room.seats[player]?.token ?? randomBytes(24).toString('base64url');
-      room.seats[player] = { token, socket, expires: 0, inputs: [] };
+      const previous = room.seats[player];
+      const token = previous?.token ?? randomBytes(24).toString('base64url');
+      room.seats[player] = { name: previous?.name ?? name, token, socket, expires: 0, inputs: [] };
       membership = { room, player };
-      previous?.close(4001, 'Replaced by resumed connection');
+      previous?.socket?.close(4001, 'Replaced by resumed connection');
 
-      if (room.seats.every(seat => seat?.socket)) {
+      if (connectedPlayers(room).length >= MIN_PLAYERS) {
         if (room.phase === 'waiting') start(room);
         if (room.phase === 'paused') {
           room.phase = 'playing';
@@ -165,6 +188,7 @@ sockets.on('connection', socket => {
         }
       }
 
+      syncGamePlayers(room);
       send(socket, { type: 'joined', code: room.code, player, token });
       broadcast(room);
       return;
@@ -182,7 +206,8 @@ sockets.on('connection', socket => {
     if (message.type === 'leave') {
       room.seats[player] = null;
       membership = null;
-      if (room.phase === 'playing' || room.phase === 'paused') {
+      if (room.game) removePlayer(room.game, player);
+      if (connectedPlayers(room).length < MIN_PLAYERS && (room.phase === 'playing' || room.phase === 'paused')) {
         room.phase = 'ended';
         room.resumeUntil = null;
       }
@@ -190,7 +215,7 @@ sockets.on('connection', socket => {
       socket.close();
       return;
     }
-    if (message.type === 'restart' && room.phase === 'ended' && room.seats.every(item => item?.socket)) {
+    if (message.type === 'restart' && room.phase === 'ended' && connectedPlayers(room).length >= MIN_PLAYERS) {
       start(room);
       broadcast(room);
     }
@@ -206,11 +231,13 @@ sockets.on('connection', socket => {
     if (seat?.socket !== socket) return;
     seat.socket = null;
     seat.expires = Date.now() + reconnectMs;
-    for (const item of room.seats) if (item) item.inputs.length = 0;
-    if (room.phase === 'playing') {
+    seat.inputs.length = 0;
+    if (room.phase === 'playing' && connectedPlayers(room).length < MIN_PLAYERS) {
       room.phase = 'paused';
       room.resumeUntil = seat.expires;
+      for (const item of room.seats) if (item) item.inputs.length = 0;
     }
+    syncGamePlayers(room);
     broadcast(room);
   });
 });
@@ -226,9 +253,7 @@ setInterval(() => {
 
     let changed = expired;
     if (room.phase === 'playing' && room.game) {
-      const inputs: [Action | undefined, Action | undefined] = [
-        room.seats[0]?.inputs.shift(), room.seats[1]?.inputs.shift()
-      ];
+      const inputs = room.seats.map(seat => seat?.inputs.shift());
       changed = advance(room.game, inputs) || changed;
       if (room.game.over) room.phase = 'ended';
     }

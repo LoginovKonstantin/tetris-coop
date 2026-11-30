@@ -1,10 +1,13 @@
-export const WIDTH = 14;
+const COLUMNS_PER_SLOT = 7;
+export const MIN_PLAYERS = 2;
+export const MAX_PLAYERS = 5;
+export const WIDTH = MIN_PLAYERS * COLUMNS_PER_SLOT;
 export const HEIGHT = 22;
 export const TICKS_PER_SECOND = 30;
 export const ACTIONS = ['left', 'right', 'rotate', 'down', 'drop'] as const;
 export type Action = (typeof ACTIONS)[number];
-export type Player = 0 | 1;
-export const PLAYERS: readonly Player[] = [0, 1];
+export const PLAYERS = [0, 1, 2, 3, 4] as const;
+export type Player = (typeof PLAYERS)[number];
 export type Point = readonly [number, number];
 export type Shape = 'Beam' | 'Step' | 'Corner' | 'Fork' | 'Square' | 'Tall' | 'Offset';
 
@@ -27,8 +30,8 @@ export interface Piece {
 
 export interface Game {
   board: number[][];
-  active: [Piece | null, Piece | null];
-  next: [Shape, Shape];
+  active: (Piece | null)[];
+  next: (Shape | null)[];
   tick: number;
   score: number;
   lines: number;
@@ -54,7 +57,7 @@ export function points(piece: Piece): Point[] {
 }
 
 function hitsBoard(board: number[][], cells: Point[]): boolean {
-  return cells.some(([x, y]) => x < 0 || x >= WIDTH || y < 0 || y >= HEIGHT || board[y][x] !== 0);
+  return cells.some(([x, y]) => y < 0 || y >= HEIGHT || x < 0 || x >= board[y].length || board[y][x] !== 0);
 }
 
 function overlaps(first: Point[], second: Point[]): boolean {
@@ -62,8 +65,7 @@ function overlaps(first: Point[], second: Point[]): boolean {
 }
 
 function otherCells(game: Game, player: Player): Point[] {
-  const other = game.active[1 - player];
-  return other ? points(other) : [];
+  return game.active.flatMap((piece, slot) => piece && slot !== player ? points(piece) : []);
 }
 
 function fits(game: Game, player: Player, piece: Piece): boolean {
@@ -72,8 +74,9 @@ function fits(game: Game, player: Player, piece: Piece): boolean {
 }
 
 function spawn(game: Game, player: Player, random: Random): boolean {
-  if (game.active[player]) return false;
-  const piece: Piece = { kind: game.next[player], x: player === 0 ? 3 : 10, y: 1, rotation: 0 };
+  const kind = game.next[player];
+  if (game.active[player] || !kind) return false;
+  const piece: Piece = { kind, x: 3 + player * COLUMNS_PER_SLOT, y: 1, rotation: 0 };
   const cells = points(piece);
   if (hitsBoard(game.board, cells)) {
     game.over = true;
@@ -85,17 +88,36 @@ function spawn(game: Game, player: Player, random: Random): boolean {
   return true;
 }
 
-export function createGame(random: Random = Math.random): Game {
+export function addPlayer(game: Game, player: Player, random: Random = Math.random): void {
+  if (game.next[player]) return;
+  const extra = (player + 1) * COLUMNS_PER_SLOT - game.board[0].length;
+  if (extra > 0) {
+    for (const row of game.board) row.push(...Array<number>(extra).fill(0));
+  }
+  game.next[player] = choose(random);
+  spawn(game, player, random);
+}
+
+export function removePlayer(game: Game, player: Player): void {
+  game.active[player] = null;
+  game.next[player] = null;
+}
+
+export function createGame(
+  random: Random = Math.random,
+  players: readonly Player[] = [0, 1],
+  width = WIDTH
+): Game {
   const game: Game = {
-    board: Array.from({ length: HEIGHT }, () => Array<number>(WIDTH).fill(0)),
-    active: [null, null],
-    next: [choose(random), choose(random)],
+    board: Array.from({ length: HEIGHT }, () => Array<number>(width).fill(0)),
+    active: PLAYERS.map(() => null),
+    next: PLAYERS.map(() => null),
     tick: 0,
     score: 0,
     lines: 0,
     over: false
   };
-  for (const player of PLAYERS) spawn(game, player, random);
+  for (const player of players) addPlayer(game, player, random);
   return game;
 }
 
@@ -163,7 +185,7 @@ function clearRows(game: Game): boolean {
   const count = HEIGHT - remaining.length;
   if (count === 0) return false;
   const compacted = [
-    ...Array.from({ length: count }, () => Array<number>(WIDTH).fill(0)),
+    ...Array.from({ length: count }, () => Array<number>(game.board[0].length).fill(0)),
     ...remaining
   ];
   if (game.active.some(piece => piece && hitsBoard(compacted, points(piece)))) return false;
@@ -175,12 +197,14 @@ function clearRows(game: Game): boolean {
 
 export function advance(
   game: Game,
-  commands: readonly [Action | undefined, Action | undefined],
+  commands: readonly (Action | undefined)[],
   random: Random = Math.random
 ): boolean {
   if (game.over) return false;
   game.tick++;
-  const order: readonly Player[] = game.tick % 2 === 1 ? PLAYERS : [1, 0];
+  const players = PLAYERS.filter(player => game.next[player]);
+  const offset = players.length ? (game.tick - 1) % players.length : 0;
+  const order = [...players.slice(offset), ...players.slice(0, offset)];
   const gravity = game.tick % 24 === 0;
   let changed = false;
 

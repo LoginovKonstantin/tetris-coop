@@ -1,6 +1,7 @@
 import './style.css';
-import { HEIGHT, landing, PLAYERS, points, SHAPES, WIDTH } from '../shared/game.js';
+import { HEIGHT, landing, MAX_PLAYERS, MIN_PLAYERS, PLAYERS, points, SHAPES, WIDTH } from '../shared/game.js';
 import type { Action, Game, Player, Shape } from '../shared/game.js';
+import { MAX_NAME_LENGTH } from '../shared/protocol.js';
 import type { ClientMessage, RoomState, ServerMessage } from '../shared/protocol.js';
 
 function element<T extends HTMLElement = HTMLElement>(id: string): T {
@@ -13,12 +14,29 @@ const overlay = element('overlay');
 const primary = element<HTMLButtonElement>('primary');
 const form = element<HTMLFormElement>('join-form');
 const input = element<HTMLInputElement>('join-code');
+const nameInput = element<HTMLInputElement>('player-name');
+const layout = document.querySelector<HTMLElement>('.layout')!;
 const notice = element('notice');
 const invite = element('invite');
 const connection = element('connection');
 const copy = element<HTMLButtonElement>('copy');
-const colors = ['#83edc7', '#ff9d88'];
-const settled = ['#37534f', '#604a4b'];
+const colors = ['#83edc7', '#ff9d88', '#8ebeff', '#ffda75', '#d4a9ff'];
+const settled = ['#37534f', '#604a4b', '#384e68', '#5d5037', '#544468'];
+const invitedCode = new URLSearchParams(location.search).get('room')?.trim().toUpperCase();
+
+function buildSlots(templateId: string, containerId: string): HTMLElement[] {
+  const template = element<HTMLTemplateElement>(templateId);
+  const container = element(containerId);
+  return PLAYERS.map(player => {
+    const slot = template.content.firstElementChild!.cloneNode(true) as HTMLElement;
+    slot.classList.add('p' + (player + 1));
+    container.append(slot);
+    return slot;
+  });
+}
+
+const roster = buildSlots('player-template', 'players');
+const previews = buildSlots('preview-template', 'previews');
 const keyActions: Record<string, Action> = {
   ArrowLeft: 'left', ArrowRight: 'right', ArrowUp: 'rotate', ArrowDown: 'down', Space: 'drop'
 };
@@ -63,6 +81,7 @@ function connect(request: Request, reconnecting = false): void {
     if (message.type === 'joined') {
       room = { code: message.code, player: message.player, token: message.token };
       sessionStorage.setItem('duo:' + room.code, room.token);
+      if (request.name) sessionStorage.setItem('duo:name', request.name);
       history.replaceState(null, '', roomUrl(room.code));
       pending = false;
       reconnectUntil = 0;
@@ -123,15 +142,25 @@ function show(): void {
   element('score').textContent = String(state?.game?.score ?? 0);
   element('lines').textContent = String(state?.game?.lines ?? 0);
 
+  const connected = state?.players.filter(player => player?.connected).length ?? 0;
+  element('player-count').textContent = connected + ' / ' + MAX_PLAYERS;
   for (const player of PLAYERS) {
-    const status = element('player-' + player).querySelector('span')!;
+    const member = state?.players[player];
     const yours = room?.player === player;
-    status.textContent = yours ? 'Твоя фигура' : state?.connected[player] ? 'На связи' : state?.game && phase !== 'ended' ? 'Нет связи' : 'Свободно';
+    const name = member?.name ?? 'Игрок ' + (player + 1);
+    roster[player].hidden = !member && player >= MIN_PLAYERS;
+    roster[player].querySelector('strong')!.textContent = name;
+    roster[player].querySelector('span')!.textContent = yours
+      ? 'Твоя фигура'
+      : member ? (member.connected ? 'На связи' : 'Нет связи') : 'Свободно';
+    previews[player].hidden = roster[player].hidden;
+    previews[player].querySelector('span')!.textContent = name;
+    previews[player].querySelector('canvas')!.setAttribute('aria-label', 'Следующая фигура: ' + name);
   }
 
   if (active) return;
-  let title = 'Игра на двоих';
-  let description = 'Создай комнату и пригласи друга на общее поле.';
+  let title = 'Игра для 2–5 игроков';
+  let description = 'Введи имя, чтобы создать комнату или войти по коду.';
   let label = 'Создать комнату';
   let disabled = pending;
 
@@ -141,20 +170,24 @@ function show(): void {
     label = '';
   } else if (room && (!phase || phase === 'waiting')) {
     title = 'Ждём напарника';
-    description = 'Отправь другу ссылку. Партия начнётся, когда он войдёт.';
+    description = 'Отправь ссылку. Партия начнётся, когда в комнате будет двое.';
     label = 'Копировать ссылку';
   } else if (phase === 'paused') {
     title = 'Пауза';
-    description = 'Ждём возвращения напарника. Осталось ' + Math.max(0, Math.ceil(((state?.resumeUntil ?? Date.now()) - Date.now()) / 1000)) + ' сек.';
-    label = '';
+    description = 'Ждём ещё одного игрока. Осталось ' + Math.max(0, Math.ceil(((state?.resumeUntil ?? Date.now()) - Date.now()) / 1000)) + ' сек.';
+    label = 'Копировать ссылку';
   } else if (phase === 'ended') {
     title = 'Партия завершена';
-    description = state?.game?.over ? 'Блоки перекрыли место для новой фигуры.' : 'Напарник вышел из партии.';
-    label = state?.connected.every(Boolean) ? 'Сыграть ещё' : 'Копировать ссылку';
+    description = state?.game?.over ? 'Блоки перекрыли место для новой фигуры.' : 'В партии осталось меньше двух игроков.';
+    label = connected >= MIN_PLAYERS ? 'Сыграть ещё' : 'Копировать ссылку';
   } else if (pending) {
     title = 'Подключение';
     description = 'Соединяемся с сервером…';
     disabled = true;
+  } else if (invitedCode === input.value) {
+    title = 'Вход в комнату';
+    description = 'Введи имя и нажми «Войти».';
+    if (!error) label = '';
   }
 
   element('headline').textContent = title;
@@ -163,6 +196,8 @@ function show(): void {
   primary.hidden = !label;
   primary.disabled = disabled;
   form.hidden = Boolean(room);
+  element('name-field').hidden = Boolean(room);
+  nameInput.disabled = pending;
   input.disabled = pending;
   form.querySelector('button')!.disabled = pending;
   notice.textContent = error;
@@ -215,8 +250,8 @@ function cell(context: CanvasRenderingContext2D, x: number, y: number, size: num
   }
 }
 
-function drawPreview(player: Player, shape: Shape | undefined): void {
-  const preview = element<HTMLCanvasElement>('next-' + player);
+function drawPreview(player: Player, shape: Shape | null | undefined): void {
+  const preview = previews[player].querySelector('canvas')!;
   const context = preview.getContext('2d')!;
   context.clearRect(0, 0, preview.width, preview.height);
   if (!shape) return;
@@ -230,28 +265,36 @@ function drawPreview(player: Player, shape: Shape | undefined): void {
 }
 
 function draw(game: Game | null = state?.game ?? null): void {
+  const columns = game?.board[0].length ?? WIDTH;
+  if (layout.dataset.columns !== String(columns)) {
+    layout.dataset.columns = String(columns);
+    layout.dataset.wide = String(columns > WIDTH);
+    layout.style.setProperty('--columns', String(columns));
+    element('board-size').textContent = columns + ' × ' + HEIGHT;
+    canvas.setAttribute('aria-label', 'Общее игровое поле, столбцов: ' + columns + ', рядов: ' + HEIGHT);
+  }
   const width = Math.round(canvas.clientWidth * window.devicePixelRatio);
   if (!width) return;
-  const height = Math.round(width * HEIGHT / WIDTH);
+  const height = Math.round(width * HEIGHT / columns);
   if (canvas.width !== width || canvas.height !== height) {
     canvas.width = width;
     canvas.height = height;
   }
-  board.setTransform(width / WIDTH, 0, 0, height / HEIGHT, 0, 0);
+  board.setTransform(width / columns, 0, 0, height / HEIGHT, 0, 0);
   board.fillStyle = '#11151a';
-  board.fillRect(0, 0, WIDTH, HEIGHT);
+  board.fillRect(0, 0, columns, HEIGHT);
   board.strokeStyle = '#232b35';
   board.lineWidth = .035;
   board.beginPath();
-  for (let x = 1; x < WIDTH; x++) { board.moveTo(x, 0); board.lineTo(x, HEIGHT); }
-  for (let y = 1; y < HEIGHT; y++) { board.moveTo(0, y); board.lineTo(WIDTH, y); }
+  for (let x = 1; x < columns; x++) { board.moveTo(x, 0); board.lineTo(x, HEIGHT); }
+  for (let y = 1; y < HEIGHT; y++) { board.moveTo(0, y); board.lineTo(columns, y); }
   board.stroke();
 
   for (const player of PLAYERS) drawPreview(player, game?.next[player]);
   if (!game) return;
   // Draw in backing-store pixels so borders remain sharp at different screen densities.
   board.setTransform(1, 0, 0, 1, 0, 0);
-  const size = width / WIDTH;
+  const size = width / columns;
   const positionY = height / HEIGHT;
   for (const [y, row] of game.board.entries()) {
     for (const [x, value] of row.entries()) {
@@ -280,10 +323,22 @@ function command(action: Action): void {
   if (state?.phase === 'playing') send({ type: 'input', action });
 }
 
+function readName(): string | null {
+  const name = nameInput.value.trim();
+  nameInput.setCustomValidity(name && name.length <= MAX_NAME_LENGTH ? '' : 'Введи имя длиной до 24 символов.');
+  return nameInput.reportValidity() ? name : null;
+}
+
+nameInput.addEventListener('input', () => nameInput.setCustomValidity(''));
 primary.addEventListener('click', () => {
-  if (!room) connect({ type: 'create' });
-  else if (state?.phase === 'ended' && state.connected.every(Boolean)) send({ type: 'restart' });
-  else void copyInvite();
+  if (!room) {
+    const name = readName();
+    if (name) connect({ type: 'create', name });
+  } else if (state?.phase === 'ended' && (state.players.filter(player => player?.connected).length >= MIN_PLAYERS)) {
+    send({ type: 'restart' });
+  } else {
+    void copyInvite();
+  }
 });
 copy.addEventListener('click', () => void copyInvite());
 element('leave').addEventListener('click', () => {
@@ -299,19 +354,17 @@ element('leave').addEventListener('click', () => {
   pending = false;
   const url = new URL(location.href);
   url.searchParams.delete('room');
+  input.value = '';
   history.replaceState(null, '', url);
   draw();
   show();
 });
 
-function join(code: string): void {
-  const token = sessionStorage.getItem('duo:' + code) ?? undefined;
-  connect({ type: 'join', code, token });
-}
-
 form.addEventListener('submit', event => {
   event.preventDefault();
-  if (!pending) join(input.value.trim().toUpperCase());
+  if (pending) return;
+  const name = readName();
+  if (name) connect({ type: 'join', code: input.value.trim().toUpperCase(), name });
 });
 
 document.addEventListener('keydown', event => {
@@ -330,10 +383,10 @@ window.setInterval(() => {
   if (state?.phase === 'paused') show();
 }, 250);
 
-const initialCode = new URLSearchParams(location.search).get('room')?.trim().toUpperCase();
-if (initialCode && /^[A-Z2-9]{6}$/.test(initialCode)) {
-  input.value = initialCode;
-  join(initialCode);
-} else {
-  show();
+nameInput.value = sessionStorage.getItem('duo:name') ?? '';
+if (invitedCode && /^[A-Z2-9]{6}$/.test(invitedCode)) {
+  input.value = invitedCode;
+  const token = sessionStorage.getItem('duo:' + invitedCode);
+  if (token) connect({ type: 'join', code: invitedCode, token });
 }
+show();
