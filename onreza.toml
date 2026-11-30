@@ -1,0 +1,10 @@
+[project]
+framework = "other"
+
+[build]
+output_directory = "dist"
+
+[deploy]
+compute = "process"
+runtime = "node"
+entry = "dist/node/server/index.js"
