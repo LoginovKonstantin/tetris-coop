@@ -61,7 +61,8 @@ interface HeldControl {
 
 const held = new Map<string, HeldControl>();
 const previewShapes: (Shape | null | undefined)[] = [];
-const lineFlashDuration = 260;
+const lineFlashDuration = 280;
+const lineShakeDuration = 170;
 const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
 let lineFlashes: { rows: number[]; startedAt: number }[] = [];
 let inFlight: PlayerInput[] = [];
@@ -373,33 +374,50 @@ function drawPreview(player: Player, shape: Shape | null | undefined): void {
   for (const [x, y] of cells) cell(context, left + x * size, top + y * size, size, colors[player]);
 }
 
+function shakeBoard(time: number): void {
+  const latest = lineFlashes.at(-1);
+  let transform = '';
+  if (latest && !reducedMotion.matches) {
+    const progress = Math.max(0, (time - latest.startedAt) / lineShakeDuration);
+    if (progress < 1) {
+      const offset = -Math.sin(progress * Math.PI * 4) * 4.6 * (1 - progress);
+      transform = `translateX(${offset.toFixed(2)}px)`;
+    }
+  }
+  if (canvas.style.transform !== transform) canvas.style.transform = transform;
+}
+
 function drawLineFlashes(time: number, width: number, rowHeight: number): void {
+  const reduced = reducedMotion.matches;
   for (const flash of lineFlashes) {
     const progress = Math.max(0, (time - flash.startedAt) / lineFlashDuration);
     if (progress >= 1) continue;
-    const fade = (1 - progress) ** 2;
-    let sweep: CanvasGradient | undefined;
-    if (!reducedMotion.matches) {
-      const center = progress * width;
-      sweep = board.createLinearGradient(center - width * .24, 0, center + width * .24, 0);
-      sweep.addColorStop(0, 'rgba(216, 255, 237, 0)');
-      sweep.addColorStop(.5, `rgba(216, 255, 237, ${.62 * fade})`);
-      sweep.addColorStop(1, 'rgba(216, 255, 237, 0)');
-    }
+    const fade = (1 - progress) ** 1.6;
+    const spread = rowHeight * (reduced ? 1 : .52 + 1.35 * progress);
 
     for (const row of flash.rows) {
       const y = row * rowHeight;
-      board.fillStyle = `rgba(131, 237, 199, ${.42 * fade})`;
+      const center = y + rowHeight / 2;
+      const top = center - spread / 2;
+
+      board.fillStyle = `rgba(131, 237, 199, ${.47 * fade})`;
       board.fillRect(0, y, width, rowHeight);
-      if (sweep) {
-        board.fillStyle = sweep;
-        board.fillRect(0, y + rowHeight * .32, width, rowHeight * .36);
-      }
+
+      const pulse = board.createLinearGradient(0, top, 0, top + spread);
+      pulse.addColorStop(0, 'rgba(131, 237, 199, 0)');
+      pulse.addColorStop(.27, `rgba(131, 237, 199, ${.74 * fade})`);
+      pulse.addColorStop(.44, `rgba(246, 255, 251, ${.95 * fade})`);
+      pulse.addColorStop(.56, `rgba(246, 255, 251, ${.95 * fade})`);
+      pulse.addColorStop(.73, `rgba(131, 237, 199, ${.74 * fade})`);
+      pulse.addColorStop(1, 'rgba(131, 237, 199, 0)');
+      board.fillStyle = pulse;
+      board.fillRect(0, top, width, spread);
     }
   }
 }
 
 function draw(time: number): void {
+  shakeBoard(time);
   const game = view;
   const columns = game?.board[0].length ?? WIDTH;
   if (layout.dataset.columns !== String(columns)) {
