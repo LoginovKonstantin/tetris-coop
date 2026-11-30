@@ -13,7 +13,7 @@
 
 * { box-sizing: border-box; }
 [hidden] { display: none !important; }
-body { margin: 0; min-width: 300px; }
+body { margin: 0; min-width: 300px; min-height: 100svh; display: flex; flex-direction: column; }
 button, input { font: inherit; }
 button {
   cursor: pointer;
@@ -30,9 +30,11 @@ button:hover { background: #343f4e; }
 button:disabled { opacity: .55; cursor: default; }
 :focus-visible { outline: 2px solid var(--mint); outline-offset: 3px; }
 
-.masthead {
+.masthead, .site-footer {
   max-width: 1170px;
   width: calc(100% - 64px);
+}
+.masthead {
   margin: 0 auto;
   min-height: 90px;
   display: flex;
@@ -107,6 +109,22 @@ kbd { background: #13181f; border: 1px solid #434e60; border-radius: 4px; paddin
 .invite output { display: block; color: var(--mint); font-size: 1.35rem; letter-spacing: .14em; font-family: ui-monospace, monospace; font-weight: 700; margin: -5px 0 12px; }
 .invite button { width: 100%; }
 .text-button { background: transparent; border-color: transparent; color: var(--muted); margin-top: 3px; }
+.site-footer {
+  margin: auto auto 0;
+  padding: 18px 0 22px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 18px;
+  border-top: 1px solid var(--line);
+  color: var(--muted);
+  font-size: .875rem;
+}
+.site-footer strong { color: #f1f3f6; font-weight: 600; }
+.site-footer nav { display: flex; gap: 16px; }
+.site-footer a { color: var(--muted); text-underline-offset: .2em; }
+.site-footer a:hover { color: var(--mint); }
 .touch { display: none; gap: 5px; margin-top: 9px; }
 .touch button { flex: 1; padding-inline: 7px; touch-action: manipulation; }
 @media (pointer: coarse) {
@@ -114,7 +132,8 @@ kbd { background: #13181f; border: 1px solid #434e60; border-radius: 4px; paddin
   .controls { display: none; }
 }
 @media (max-width: 820px) {
-  .masthead { width: calc(100% - 36px); min-height: 68px; }
+  .masthead, .site-footer { width: calc(100% - 36px); }
+  .masthead { min-height: 68px; }
   .layout { width: min(calc(100% - 36px), 680px); margin-top: 22px; grid-template-columns: 155px minmax(0, 370px); gap: 12px; }
   .details { grid-column: 1; grid-row: 2; margin-top: 0; }
   .arena { grid-column: 2; grid-row: 1 / 3; }
