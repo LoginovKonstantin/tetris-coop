@@ -91,6 +91,7 @@ test('два сокета играют в одной комнате и прод�
   first.send({ type: 'restart' });
   const restarted = await first.wait(message => message.phase === 'playing');
   assert.equal(restarted.game.tick, 0);
+  assert.ok(restarted.game.active[0].id > landed.game.lastPieceId);
   assert.deepEqual(await third.wait(message => message.phase === 'playing'), restarted);
 });
 
@@ -150,4 +151,29 @@ test('игроки могут войти в текущую партию, пол�
   const replacement = await extra.wait(message => message.players?.[player]?.name === 'Ира');
   assert.equal(replacement.phase, 'playing');
   assert.equal(replacement.game.board[0].length, 35);
+});
+
+test('сервер подтверждает заблокированный и устаревший ввод, не применяя его к новой фигуре', { timeout: 8000 }, async context => {
+  const url = await startServer(context);
+  const host = await connect(url, context);
+  const guest = await connect(url, context);
+  host.send({ type: 'create', name: 'Ася' });
+  const { code } = await host.wait(message => message.type === 'joined');
+  guest.send({ type: 'join', code, name: 'Лев' });
+  const start = await host.wait(message => message.phase === 'playing');
+  const pieceId = start.game.active[0].id;
+  let sequence = 0;
+  for (let command = 0; command < 6; command++) {
+    host.send({ type: 'input', action: 'left', sequence: ++sequence, pieceId });
+  }
+  const wall = await host.wait(message => message.acknowledged?.[0] === sequence);
+  assert.equal(wall.game.active[0].id, pieceId);
+  assert.equal(wall.game.active[0].x, start.game.active[0].kind === 'Beam' || start.game.active[0].kind === 'Step' || start.game.active[0].kind === 'Fork' ? 1 : 0);
+
+  host.send({ type: 'input', action: 'drop', sequence: ++sequence, pieceId });
+  host.send({ type: 'input', action: 'right', sequence: ++sequence, pieceId });
+  const next = await host.wait(message => message.acknowledged?.[0] === sequence);
+  assert.equal(next.game.active[0].x, 3);
+  assert.notEqual(next.game.active[0].id, pieceId);
+  assert.deepEqual(await guest.wait(message => message.acknowledged?.[0] === sequence), next);
 });

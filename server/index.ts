@@ -6,16 +6,18 @@ import { extname, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { WebSocket, WebSocketServer } from 'ws';
 import { ACTIONS, addPlayer, advance, createGame, MIN_PLAYERS, PLAYERS, removePlayer, TICKS_PER_SECOND } from '../shared/game.js';
-import { MAX_NAME_LENGTH } from '../shared/protocol.js';
+import { MAX_NAME_LENGTH, MAX_PENDING_INPUTS } from '../shared/protocol.js';
 import type { Action, Game, Player } from '../shared/game.js';
-import type { Phase, ServerMessage } from '../shared/protocol.js';
+import type { Phase, PlayerInput, ServerMessage } from '../shared/protocol.js';
 
 interface Seat {
   name: string;
   token: string;
   socket: WebSocket | null;
   expires: number;
-  inputs: Action[];
+  inputs: (PlayerInput | Action)[];
+  received: number;
+  acknowledged: number;
 }
 
 interface Room {
@@ -84,7 +86,8 @@ function broadcast(room: Room): void {
     game: room.game,
     phase: room.phase,
     players: room.seats.map(seat => seat && { name: seat.name, connected: Boolean(seat.socket) }),
-    resumeUntil: room.resumeUntil
+    resumeUntil: room.resumeUntil,
+    acknowledged: room.seats.map(seat => seat?.acknowledged ?? 0)
   };
   for (const seat of room.seats) send(seat?.socket, message);
 }
@@ -105,11 +108,17 @@ function syncGamePlayers(room: Room): void {
   if (room.game.over) room.phase = 'ended';
 }
 
+function discardInputs(seat: Seat): void {
+  seat.inputs.length = 0;
+  seat.acknowledged = seat.received;
+}
+
 function start(room: Room): void {
-  room.game = createGame(Math.random, connectedPlayers(room), room.game?.board[0].length);
+  const previous = room.game;
+  room.game = createGame(Math.random, connectedPlayers(room), previous?.board[0].length, previous?.lastPieceId);
   room.phase = 'playing';
   room.resumeUntil = null;
-  for (const seat of room.seats) if (seat) seat.inputs.length = 0;
+  for (const seat of room.seats) if (seat) discardInputs(seat);
 }
 
 function createRoom(): Room {
@@ -176,7 +185,7 @@ sockets.on('connection', socket => {
 
       const previous = room.seats[player];
       const token = previous?.token ?? randomBytes(24).toString('base64url');
-      room.seats[player] = { name: previous?.name ?? name, token, socket, expires: 0, inputs: [] };
+      room.seats[player] = { name: previous?.name ?? name, token, socket, expires: 0, inputs: [], received: 0, acknowledged: 0 };
       membership = { room, player };
       previous?.socket?.close(4001, 'Replaced by resumed connection');
 
@@ -199,9 +208,19 @@ sockets.on('connection', socket => {
     const seat = room.seats[player];
     if (seat?.socket !== socket) return;
 
-    if (message.type === 'input' && room.phase === 'playing' && seat.inputs.length < 6) {
+    if (message.type === 'input' && room.phase === 'playing' && seat.inputs.length < MAX_PENDING_INPUTS) {
       const action = ACTIONS.find(item => item === message.action);
-      if (action) seat.inputs.push(action);
+      if (!action) return;
+      const { sequence, pieceId } = message;
+      if (sequence === undefined && pieceId === undefined) {
+        // Existing tabs can still play while they reload to pick up prediction support.
+        seat.inputs.push(action);
+      } else if (typeof sequence === 'number' && Number.isSafeInteger(sequence) && sequence > seat.received
+        && typeof pieceId === 'number' && Number.isSafeInteger(pieceId) && pieceId > 0) {
+        seat.received = sequence;
+        seat.inputs.push({ action, sequence, pieceId });
+      }
+      return;
     }
     if (message.type === 'leave') {
       room.seats[player] = null;
@@ -231,11 +250,11 @@ sockets.on('connection', socket => {
     if (seat?.socket !== socket) return;
     seat.socket = null;
     seat.expires = Date.now() + reconnectMs;
-    seat.inputs.length = 0;
+    discardInputs(seat);
     if (room.phase === 'playing' && connectedPlayers(room).length < MIN_PLAYERS) {
       room.phase = 'paused';
       room.resumeUntil = seat.expires;
-      for (const item of room.seats) if (item) item.inputs.length = 0;
+      for (const item of room.seats) if (item) discardInputs(item);
     }
     syncGamePlayers(room);
     broadcast(room);
@@ -252,10 +271,18 @@ setInterval(() => {
     }
 
     let changed = expired;
-    if (room.phase === 'playing' && room.game) {
-      const inputs = room.seats.map(seat => seat?.inputs.shift());
-      changed = advance(room.game, inputs) || changed;
-      if (room.game.over) room.phase = 'ended';
+    const game = room.game;
+    if (room.phase === 'playing' && game) {
+      const inputs = room.seats.map((seat, player) => {
+        if (!seat) return undefined;
+        const input = seat.inputs.shift();
+        if (!input || typeof input === 'string') return input;
+        seat.acknowledged = input.sequence;
+        changed = true;
+        return input.pieceId === game.active[player]?.id ? input.action : undefined;
+      });
+      changed = advance(game, inputs) || changed;
+      if (game.over) room.phase = 'ended';
     }
     if (changed) broadcast(room);
   }

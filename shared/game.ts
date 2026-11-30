@@ -22,6 +22,7 @@ export const SHAPES: Record<Shape, readonly Point[]> = {
 };
 
 export interface Piece {
+  id: number;
   kind: Shape;
   x: number;
   y: number;
@@ -33,6 +34,7 @@ export interface Game {
   active: (Piece | null)[];
   next: (Shape | null)[];
   tick: number;
+  lastPieceId: number;
   score: number;
   lines: number;
   over: boolean;
@@ -76,13 +78,14 @@ function fits(game: Game, player: Player, piece: Piece): boolean {
 function spawn(game: Game, player: Player, random: Random): boolean {
   const kind = game.next[player];
   if (game.active[player] || !kind) return false;
-  const piece: Piece = { kind, x: 3 + player * COLUMNS_PER_SLOT, y: 1, rotation: 0 };
+  const piece: Piece = { id: game.lastPieceId + 1, kind, x: 3 + player * COLUMNS_PER_SLOT, y: 1, rotation: 0 };
   const cells = points(piece);
   if (hitsBoard(game.board, cells)) {
     game.over = true;
     return true;
   }
   if (overlaps(cells, otherCells(game, player))) return false;
+  game.lastPieceId = piece.id;
   game.active[player] = piece;
   game.next[player] = choose(random);
   return true;
@@ -106,13 +109,15 @@ export function removePlayer(game: Game, player: Player): void {
 export function createGame(
   random: Random = Math.random,
   players: readonly Player[] = [0, 1],
-  width = WIDTH
+  width = WIDTH,
+  lastPieceId = 0
 ): Game {
   const game: Game = {
     board: Array.from({ length: HEIGHT }, () => Array<number>(width).fill(0)),
     active: PLAYERS.map(() => null),
     next: PLAYERS.map(() => null),
     tick: 0,
+    lastPieceId,
     score: 0,
     lines: 0,
     over: false
@@ -135,48 +140,40 @@ function lock(game: Game, player: Player, piece: Piece): void {
   game.active[player] = null;
 }
 
-function act(game: Game, player: Player, action: Action): boolean {
+export function movePiece(game: Game, player: Player, action: Action): { piece: Piece; locks: boolean } | null {
   const piece = game.active[player];
-  if (!piece) return false;
+  if (!piece) return null;
 
   if (action === 'drop') {
     const end = landing(game, player)!;
-    const below = points({ ...end, y: end.y + 1 });
-    if (hitsBoard(game.board, below)) {
-      lock(game, player, end);
-      return true;
-    }
-    game.active[player] = end;
-    return end.y !== piece.y;
+    const locks = hitsBoard(game.board, points({ ...end, y: end.y + 1 }));
+    return locks || end !== piece ? { piece: end, locks } : null;
   }
 
   if (action === 'down') {
     const below = { ...piece, y: piece.y + 1 };
-    if (hitsBoard(game.board, points(below))) {
-      lock(game, player, piece);
-      return true;
-    }
-    if (!fits(game, player, below)) return false;
-    game.active[player] = below;
-    return true;
+    if (hitsBoard(game.board, points(below))) return { piece, locks: true };
+    return fits(game, player, below) ? { piece: below, locks: false } : null;
   }
 
-  const next = { ...piece };
   if (action === 'rotate') {
-    next.rotation = (next.rotation + 1) % 4;
+    const rotation = (piece.rotation + 1) % 4;
     for (const offset of [0, -1, 1, -2, 2]) {
-      const rotated = { ...next, x: next.x + offset };
-      if (fits(game, player, rotated)) {
-        game.active[player] = rotated;
-        return true;
-      }
+      const rotated = { ...piece, rotation, x: piece.x + offset };
+      if (fits(game, player, rotated)) return { piece: rotated, locks: false };
     }
-    return false;
+    return null;
   }
 
-  next.x += action === 'left' ? -1 : 1;
-  if (!fits(game, player, next)) return false;
-  game.active[player] = next;
+  const next = { ...piece, x: piece.x + (action === 'left' ? -1 : 1) };
+  return fits(game, player, next) ? { piece: next, locks: false } : null;
+}
+
+function act(game: Game, player: Player, action: Action): boolean {
+  const move = movePiece(game, player, action);
+  if (!move) return false;
+  if (move.locks) lock(game, player, move.piece);
+  else game.active[player] = move.piece;
   return true;
 }
 

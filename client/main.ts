@@ -1,8 +1,10 @@
 import './style.css';
 import { HEIGHT, landing, MAX_PLAYERS, MIN_PLAYERS, PLAYERS, points, SHAPES, WIDTH } from '../shared/game.js';
 import type { Action, Game, Player, Shape } from '../shared/game.js';
-import { MAX_NAME_LENGTH } from '../shared/protocol.js';
-import type { ClientMessage, RoomState, ServerMessage } from '../shared/protocol.js';
+import { MAX_NAME_LENGTH, MAX_PENDING_INPUTS } from '../shared/protocol.js';
+import type { ClientMessage, PlayerInput, RoomState, ServerMessage } from '../shared/protocol.js';
+import { aim, predict, sample } from './motion.js';
+import type { Motion } from './motion.js';
 
 function element<T extends HTMLElement = HTMLElement>(id: string): T {
   return document.getElementById(id) as T;
@@ -51,6 +53,95 @@ let retry: number | undefined;
 let reconnectUntil = 0;
 let copiedTimer: number | undefined;
 
+type RepeatingAction = 'left' | 'right' | 'down';
+interface HeldControl {
+  action: RepeatingAction;
+  nextAt: number;
+}
+
+const held = new Map<string, HeldControl>();
+const previewShapes: (Shape | null | undefined)[] = [];
+let inFlight: PlayerInput[] = [];
+let sequence = 0;
+let view: Game | null = null;
+let predictionLocks = false;
+let motion: (Motion | null)[] = PLAYERS.map(() => null);
+let frame: number | undefined;
+let dirty = true;
+let animating = false;
+
+function canPlay(): boolean {
+  return Boolean(room && state?.phase === 'playing' && socket?.readyState === WebSocket.OPEN);
+}
+
+function requestFrame(): void {
+  frame ??= requestAnimationFrame(renderFrame);
+}
+
+function refreshView(snap = false, instantDrop = false): void {
+  const game = state?.game ?? null;
+  const own = room?.player;
+  const predicted = game && own !== undefined && canPlay() ? predict(game, own, inFlight) : null;
+  view = predicted?.game ?? game;
+  predictionLocks = predicted?.locks ?? false;
+  const time = performance.now();
+  motion = PLAYERS.map(player => {
+    const duration = snap || (instantDrop && player === own) ? 0 : player === own ? 55 : 85;
+    return aim(motion[player], view?.active[player] ?? null, time, duration);
+  });
+  dirty = true;
+  requestFrame();
+}
+
+function receiveState(message: RoomState): void {
+  const previous = state;
+  state = message;
+  const own = room?.player;
+  if (message.phase === 'playing' && own !== undefined) {
+    const confirmed = message.acknowledged?.[own] ?? sequence;
+    inFlight = inFlight.filter(input => input.sequence > confirmed);
+  } else {
+    inFlight = [];
+    held.clear();
+  }
+  const phaseChanged = previous?.phase !== message.phase;
+  refreshView(phaseChanged);
+  if (phaseChanged || previous?.resumeUntil !== message.resumeUntil
+    || previous?.game?.score !== message.game?.score || previous?.game?.lines !== message.game?.lines
+    || message.players.some((player, id) => player?.name !== previous?.players[id]?.name
+      || player?.connected !== previous?.players[id]?.connected)) {
+    show();
+  }
+}
+
+function renderFrame(time: number): void {
+  frame = undefined;
+  if (canPlay() && held.size) {
+    const controls = [...held.values()].reverse();
+    const horizontal = controls.find(control => control.action !== 'down');
+    const vertical = controls.find(control => control.action === 'down');
+    const due = horizontal && (!vertical || horizontal.nextAt <= vertical.nextAt) ? horizontal : vertical;
+    if (due && time >= due.nextAt) {
+      due.nextAt = time + (due.action === 'down' ? 44 : 52);
+      if (inFlight.length < 4) command(due.action);
+    }
+  }
+  if (dirty || animating) {
+    draw(time);
+    dirty = false;
+  }
+  animating = motion.some(piece => piece && time < piece.end);
+  if (animating || held.size) requestFrame();
+}
+
+function press(action: Action, key: string): void {
+  command(action);
+  if (action === 'left' || action === 'right' || action === 'down') {
+    held.set(key, { action, nextAt: performance.now() + (action === 'down' ? 75 : 145) });
+    requestFrame();
+  }
+}
+
 function roomUrl(code: string): string {
   const url = new URL(location.href);
   url.search = '';
@@ -84,11 +175,13 @@ function connect(request: Request, reconnecting = false): void {
       if (request.name) sessionStorage.setItem('duo:name', request.name);
       history.replaceState(null, '', roomUrl(room.code));
       pending = false;
+      sequence = 0;
+      inFlight = [];
       reconnectUntil = 0;
       error = '';
     } else if (message.type === 'state') {
-      state = message;
-      draw();
+      receiveState(message);
+      return;
     } else {
       error = message.message;
       if (request.type === 'join') sessionStorage.removeItem('duo:' + request.code);
@@ -99,7 +192,7 @@ function connect(request: Request, reconnecting = false): void {
       socket = null;
       pending = false;
       current.close();
-      draw();
+      refreshView(true);
     }
     show();
   });
@@ -108,6 +201,9 @@ function connect(request: Request, reconnecting = false): void {
     if (socket !== current) return;
     socket = null;
     pending = false;
+    inFlight = [];
+    held.clear();
+    refreshView(true);
 
     if (room && event.code !== 4001) {
       const { code, token } = room;
@@ -125,7 +221,7 @@ function connect(request: Request, reconnecting = false): void {
       : 'Связь с сервером потеряна. Попробуй войти снова.';
     room = null;
     state = null;
-    draw();
+    refreshView(true);
     show();
   });
 }
@@ -251,6 +347,8 @@ function cell(context: CanvasRenderingContext2D, x: number, y: number, size: num
 }
 
 function drawPreview(player: Player, shape: Shape | null | undefined): void {
+  if (previewShapes[player] === shape) return;
+  previewShapes[player] = shape;
   const preview = previews[player].querySelector('canvas')!;
   const context = preview.getContext('2d')!;
   context.clearRect(0, 0, preview.width, preview.height);
@@ -264,7 +362,8 @@ function drawPreview(player: Player, shape: Shape | null | undefined): void {
   for (const [x, y] of cells) cell(context, left + x * size, top + y * size, size, colors[player]);
 }
 
-function draw(game: Game | null = state?.game ?? null): void {
+function draw(time: number): void {
+  const game = view;
   const columns = game?.board[0].length ?? WIDTH;
   if (layout.dataset.columns !== String(columns)) {
     layout.dataset.columns = String(columns);
@@ -311,16 +410,22 @@ function draw(game: Game | null = state?.game ?? null): void {
     }
   }
   for (const player of PLAYERS) {
-    const piece = game.active[player];
-    if (!piece) continue;
-    for (const [x, y] of points(piece)) {
+    const movement = motion[player];
+    if (!movement) continue;
+    for (const [x, y] of points(sample(movement, time))) {
       cell(board, x * size, y * positionY, size, colors[player], own === player);
     }
   }
 }
 
 function command(action: Action): void {
-  if (state?.phase === 'playing') send({ type: 'input', action });
+  const player = room?.player;
+  const piece = player === undefined ? null : state?.game?.active[player];
+  if (!canPlay() || !piece || predictionLocks || inFlight.length >= MAX_PENDING_INPUTS) return;
+  const input = { action, sequence: ++sequence, pieceId: piece.id };
+  inFlight.push(input);
+  send({ type: 'input', ...input });
+  refreshView(false, action === 'drop');
 }
 
 function readName(): string | null {
@@ -352,11 +457,13 @@ element('leave').addEventListener('click', () => {
   room = null;
   state = null;
   pending = false;
+  inFlight = [];
+  held.clear();
   const url = new URL(location.href);
   url.searchParams.delete('room');
   input.value = '';
   history.replaceState(null, '', url);
-  draw();
+  refreshView(true);
   show();
 });
 
@@ -369,16 +476,34 @@ form.addEventListener('submit', event => {
 
 document.addEventListener('keydown', event => {
   const action = keyActions[event.code];
-  if (!action || state?.phase !== 'playing' || overlay.hidden === false || event.ctrlKey || event.metaKey || event.altKey) return;
+  if (!action || !canPlay() || event.ctrlKey || event.metaKey || event.altKey) return;
   event.preventDefault();
-  if (event.repeat && (action === 'drop' || action === 'rotate')) return;
-  command(action);
+  if (!event.repeat) press(action, event.code);
+});
+document.addEventListener('keyup', event => held.delete(event.code));
+window.addEventListener('blur', () => held.clear());
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) held.clear();
 });
 
 for (const button of document.querySelectorAll<HTMLButtonElement>('[data-action]')) {
-  button.addEventListener('click', () => command(button.dataset.action as Action));
+  const action = button.dataset.action as Action;
+  button.addEventListener('pointerdown', event => {
+    if (event.button !== 0 || !canPlay()) return;
+    button.setPointerCapture(event.pointerId);
+    press(action, 'pointer-' + event.pointerId);
+  });
+  for (const eventName of ['pointerup', 'pointercancel', 'lostpointercapture'] as const) {
+    button.addEventListener(eventName, event => held.delete('pointer-' + event.pointerId));
+  }
+  button.addEventListener('click', event => {
+    if (event.detail === 0) command(action);
+  });
 }
-new ResizeObserver(() => draw()).observe(canvas);
+new ResizeObserver(() => {
+  dirty = true;
+  requestFrame();
+}).observe(canvas);
 window.setInterval(() => {
   if (state?.phase === 'paused') show();
 }, 250);
