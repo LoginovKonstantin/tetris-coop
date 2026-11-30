@@ -32,11 +32,11 @@ npm run dev
 | Root Directory | Корень репозитория |
 | Node.js | 24 |
 | Install Command | `npm ci --include=dev` |
-| Build Command | `npm run build` |
+| Build Command | `npm run build:onreza && mv node_modules "$(mktemp -d .onreza-build-XXXXXX)/node_modules"` |
 | Output Directory | `dist` |
 | Environment Variables | `HOST=0.0.0.0` |
 
-Файл `onreza.toml` задаёт серверный режим Compute и точку входа Node.js. ONREZA назначает `PORT` автоматически. После деплоя откройте публичный HTTPS-адрес и проверьте вход в одну комнату с двух устройств. При включённом автодеплое новый пуш в ветку production запускает обновление игры.
+Файл `onreza.toml` задаёт серверный режим Compute и точку входа Node.js. Команда сборки включает `ws` в серверный файл и переносит установленные пакеты в отдельную папку сборочной среды, чтобы ONREZA упаковал самодостаточный `dist`. ONREZA назначает `PORT` автоматически. После деплоя откройте публичный HTTPS-адрес и проверьте вход в одну комнату с двух устройств. При включённом автодеплое новый пуш в ветку production запускает обновление игры.
 
 ## Устройство проекта
 
